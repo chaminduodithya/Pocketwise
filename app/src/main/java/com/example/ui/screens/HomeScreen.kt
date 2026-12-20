@@ -28,6 +28,8 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.PieChart
 import androidx.compose.material.icons.outlined.Savings
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.VerifiedUser
@@ -53,6 +55,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.SubcomposeAsyncImage
+import coil.request.ImageRequest
 import com.example.data.local.CategoryEntity
 import com.example.data.local.SavingsGoalEntity
 import com.example.data.local.TransactionEntity
@@ -62,7 +65,9 @@ import com.example.ui.viewmodel.HomeUiState
 import com.example.util.CategoryIcons
 import com.example.util.DateFormatters
 import com.example.util.HotlinkedImages
+import com.example.util.ImageStorageHelper
 import com.example.util.LkrFormatter
+import com.example.util.SalaryRuleSummary
 
 @Composable
 fun HomeScreen(
@@ -73,6 +78,7 @@ fun HomeScreen(
     onSeeAllActivityClick: () -> Unit,
     onTransactionClick: (Long) -> Unit,
     onInsightClick: () -> Unit,
+    onPendingAlertsClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val categoryIconMap = categories.associate { it.name.lowercase() to it.iconKey }
@@ -149,6 +155,46 @@ fun HomeScreen(
                 )
             }
 
+            // 1b. Pending Auto-Captured Bank Alerts Banner
+            if (state.pendingCapturedCount > 0) {
+                item {
+                    Surface(
+                        onClick = onPendingAlertsClick,
+                        shape = RoundedCornerShape(14.dp),
+                        color = SereneTheme.colors.primaryFixed,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("home_pending_alerts_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.NotificationsActive,
+                                contentDescription = null,
+                                tint = SereneTheme.colors.onPrimaryFixed,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "${state.pendingCapturedCount} bank alert${if (state.pendingCapturedCount == 1) "" else "s"} ready for review",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = SereneTheme.colors.onPrimaryFixed,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "Review",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+            }
+
             // 2. Current Month Summary Cards
             item {
                 Row(
@@ -168,6 +214,14 @@ fun HomeScreen(
                         modifier = Modifier.weight(1f)
                     )
                 }
+            }
+
+            // 2b. 50/30/20 Salary Rule Pulse Card
+            item {
+                SalaryRulePulseCard(
+                    summary = state.salaryRule,
+                    onClick = onInsightClick
+                )
             }
 
             // 3. Top Savings Goal Preview Card
@@ -484,6 +538,7 @@ private fun TopGoalSection(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.weight(1f)
                     ) {
+                        val context = androidx.compose.ui.platform.LocalContext.current
                         Box(
                             modifier = Modifier
                                 .size(48.dp)
@@ -491,12 +546,32 @@ private fun TopGoalSection(
                                 .background(SereneTheme.colors.primaryFixed.copy(alpha = 0.45f)),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Headphones,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(24.dp)
-                            )
+                            if (!goal.imageUri.isNullOrBlank()) {
+                                SubcomposeAsyncImage(
+                                    model = ImageRequest.Builder(context)
+                                        .data(ImageStorageHelper.toCoilModel(goal.imageUri))
+                                        .crossfade(true)
+                                        .build(),
+                                    contentDescription = goal.name,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                    error = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Headphones,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Outlined.Headphones,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -772,3 +847,143 @@ private fun SmartInsightBanner(
         }
     }
 }
+
+@Composable
+private fun SalaryRulePulseCard(
+    summary: SalaryRuleSummary,
+    onClick: () -> Unit
+) {
+    Card(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = SereneTheme.colors.surfaceContainerLowest),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("home_salary_rule_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(SereneTheme.colors.primaryFixed),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.PieChart,
+                            contentDescription = null,
+                            tint = SereneTheme.colors.onPrimaryFixed,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    Text(
+                        text = "50/30/20 Salary Split",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
+                val badgeBg = when {
+                    !summary.hasSalaryBase -> SereneTheme.colors.surfaceContainerHigh
+                    summary.isOverallOnTrack -> SereneTheme.colors.incomeContainer
+                    else -> SereneTheme.colors.expenseContainer
+                }
+                val badgeFg = when {
+                    !summary.hasSalaryBase -> MaterialTheme.colorScheme.onSurfaceVariant
+                    summary.isOverallOnTrack -> SereneTheme.colors.onIncomeContainer
+                    else -> SereneTheme.colors.onExpenseContainer
+                }
+                val badgeText = when {
+                    !summary.hasSalaryBase -> "Setup"
+                    summary.isOverallOnTrack -> "On Track"
+                    else -> "Rebalance"
+                }
+                Surface(shape = CircleShape, color = badgeBg) {
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = badgeFg,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            if (summary.hasSalaryBase) {
+                val needsRatio = (summary.needs.actualPercent / 100f).coerceAtLeast(0f)
+                val wantsRatio = (summary.wants.actualPercent / 100f).coerceAtLeast(0f)
+                val savingsRatio = (summary.savings.actualPercent / 100f).coerceAtLeast(0f)
+                val totalRatio = (needsRatio + wantsRatio + savingsRatio).coerceAtLeast(0.01f)
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp)
+                        .clip(CircleShape)
+                        .background(SereneTheme.colors.surfaceContainerHigh),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    if (needsRatio > 0f) {
+                        Box(
+                            modifier = Modifier
+                                .weight((needsRatio / totalRatio).coerceAtLeast(0.02f))
+                                .height(8.dp)
+                                .background(
+                                    if (summary.needs.isOnTrack) MaterialTheme.colorScheme.primary
+                                    else SereneTheme.colors.expense
+                                )
+                        )
+                    }
+                    if (wantsRatio > 0f) {
+                        Box(
+                            modifier = Modifier
+                                .weight((wantsRatio / totalRatio).coerceAtLeast(0.02f))
+                                .height(8.dp)
+                                .background(
+                                    if (summary.wants.isOnTrack) MaterialTheme.colorScheme.secondary
+                                    else SereneTheme.colors.expense
+                                )
+                        )
+                    }
+                    if (savingsRatio > 0f) {
+                        Box(
+                            modifier = Modifier
+                                .weight((savingsRatio / totalRatio).coerceAtLeast(0.02f))
+                                .height(8.dp)
+                                .background(SereneTheme.colors.income)
+                        )
+                    }
+                }
+
+                Text(
+                    text = "Needs ${summary.needs.actualPercent.toInt()}% (50%) • Wants ${summary.wants.actualPercent.toInt()}% (30%) • Saved ${summary.savings.actualPercent.toInt().coerceAtLeast(0)}% (20%)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            } else {
+                Text(
+                    text = "Tap to set your monthly salary or log income to track 50/30/20 buckets.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+

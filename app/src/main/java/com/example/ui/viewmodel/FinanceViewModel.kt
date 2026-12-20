@@ -4,6 +4,8 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.AppDatabase
+import com.example.data.local.BudgetBucket
+import com.example.data.local.CapturedTransactionEntity
 import com.example.data.local.CategoryEntity
 import com.example.data.local.SavingsGoalEntity
 import com.example.data.local.TransactionEntity
@@ -13,8 +15,10 @@ import com.example.data.preferences.UserPrefs
 import com.example.data.repository.FinanceRepository
 import com.example.ui.theme.ThemeMode
 import com.example.util.BackupAndExportManager
+import com.example.util.BudgetRuleHelper
 import com.example.util.CategoryIcons
 import com.example.util.DateFormatters
+import com.example.util.SalaryRuleSummary
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -64,8 +68,10 @@ data class HomeUiState(
     val currentMonthExpense: Double = 0.0,
     val topGoal: SavingsGoalEntity? = null,
     val recentTransactions: List<TransactionEntity> = emptyList(),
+    val salaryRule: SalaryRuleSummary = SalaryRuleSummary(),
     val insightHeadline: String = "Keep tracking daily expenses!",
     val insightSubtitle: String = "Every LKR saved brings your goals closer.",
+    val pendingCapturedCount: Int = 0,
     val isLoaded: Boolean = false
 )
 
@@ -83,7 +89,8 @@ data class InsightsUiState(
     val daysInMonth: Int = 30,
     val categoryBreakdown: List<CategoryBreakdownItem> = emptyList(),
     val sixMonthSeries: List<MonthlyComparisonBar> = emptyList(),
-    val monthTransactions: List<TransactionEntity> = emptyList()
+    val monthTransactions: List<TransactionEntity> = emptyList(),
+    val salaryRule: SalaryRuleSummary = SalaryRuleSummary()
 )
 
 class FinanceViewModel(application: Application) : AndroidViewModel(application) {
@@ -96,6 +103,7 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
         repository = FinanceRepository(db.financeDao(), prefs, application)
         viewModelScope.launch {
             repository.ensureSeeded()
+            repository.migrateUnpersistedImages()
         }
     }
 
@@ -116,6 +124,9 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
     val allCategories: StateFlow<List<CategoryEntity>> = repository.categories
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val capturedTransactions: StateFlow<List<CapturedTransactionEntity>> = repository.capturedTransactions
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     private val _activityFilter = MutableStateFlow(
         ActivityFilterState(selectedMonth = currentMonthKey())
     )
@@ -127,12 +138,19 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
     val homeUiState: StateFlow<HomeUiState> = combine(
         userPrefs,
         allTransactions,
-        allGoals
-    ) { prefs, txs, goals ->
+        allGoals,
+        allCategories,
+        capturedTransactions
+    ) { prefs, txs, goals, categories, captured ->
         val curKey = currentMonthKey()
         val curTxs = txs.filter { txMonthKey(it.timestamp) == curKey }
         val curIncome = curTxs.filter { it.type == TransactionType.INCOME }.sumOf { it.amount }
         val curExpense = curTxs.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amount }
+        val curSalaryRule = BudgetRuleHelper.calculate(
+            monthTransactions = curTxs,
+            categories = categories,
+            customSalaryBudget = prefs.monthlySalaryBudget
+        )
 
         val prevCal = Calendar.getInstance().apply { add(Calendar.MONTH, -1) }
         val prevKey = MonthYearKey(prevCal.get(Calendar.YEAR), prevCal.get(Calendar.MONTH))
@@ -170,8 +188,10 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
             currentMonthExpense = curExpense,
             topGoal = topGoal,
             recentTransactions = txs.take(5),
+            salaryRule = curSalaryRule,
             insightHeadline = headline,
             insightSubtitle = subtitle,
+            pendingCapturedCount = captured.size,
             isLoaded = true
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), HomeUiState())
@@ -179,8 +199,9 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
     val insightsUiState: StateFlow<InsightsUiState> = combine(
         _insightsMonth,
         allTransactions,
-        allCategories
-    ) { monthKey, txs, categories ->
+        allCategories,
+        userPrefs
+    ) { monthKey, txs, categories, prefs ->
         val monthTxs = txs.filter { txMonthKey(it.timestamp) == monthKey }
         val totalIncome = monthTxs.filter { it.type == TransactionType.INCOME }.sumOf { it.amount }
         val totalSpend = monthTxs.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amount }
@@ -243,6 +264,12 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
             )
         }
 
+        val salaryRule = BudgetRuleHelper.calculate(
+            monthTransactions = monthTxs,
+            categories = categories,
+            customSalaryBudget = prefs.monthlySalaryBudget
+        )
+
         InsightsUiState(
             selectedMonth = monthKey,
             totalSpend = totalSpend,
@@ -257,7 +284,8 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
             daysInMonth = daysInMonth,
             categoryBreakdown = breakdown,
             sixMonthSeries = series,
-            monthTransactions = monthTxs
+            monthTransactions = monthTxs,
+            salaryRule = salaryRule
         )
     }.stateIn(
         viewModelScope,
@@ -378,9 +406,72 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun addCategory(name: String, iconKey: String, colorHex: Long) {
+    fun setMonthlySalaryBudget(amount: Double) {
         viewModelScope.launch {
-            repository.addCategory(name, iconKey, colorHex)
+            repository.setMonthlySalaryBudget(amount)
+        }
+    }
+
+    fun setAutoCaptureEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setAutoCaptureEnabled(enabled)
+        }
+    }
+
+    fun setAutoCaptureAutoSave(autoSave: Boolean) {
+        viewModelScope.launch {
+            repository.setAutoCaptureAutoSave(autoSave)
+        }
+    }
+
+    fun setAutoCaptureSources(sms: Boolean, banks: Boolean, wallets: Boolean) {
+        viewModelScope.launch {
+            repository.setAutoCaptureSources(sms, banks, wallets)
+        }
+    }
+
+    fun approveCaptured(item: CapturedTransactionEntity) {
+        viewModelScope.launch {
+            repository.approveCaptured(item)
+        }
+    }
+
+    fun approveAllCaptured(items: List<CapturedTransactionEntity>) {
+        viewModelScope.launch {
+            repository.approveAllCaptured(items)
+        }
+    }
+
+    fun dismissCaptured(id: Long) {
+        viewModelScope.launch {
+            repository.dismissCaptured(id)
+        }
+    }
+
+    fun clearAllCaptured() {
+        viewModelScope.launch {
+            repository.clearAllCaptured()
+        }
+    }
+
+    suspend fun testAndQueueAlert(sampleText: String, sourceTitle: String): Result<CapturedTransactionEntity> {
+        return repository.testAndQueueAlert(sampleText, sourceTitle)
+    }
+
+    fun addCategory(
+        name: String,
+        iconKey: String,
+        colorHex: Long,
+        budgetBucket: BudgetBucket = BudgetBucket.NEEDS
+    ) {
+        viewModelScope.launch {
+            repository.addCategory(name, iconKey, colorHex, budgetBucket)
+        }
+    }
+
+    fun updateCategoryBucket(categoryId: Long, bucket: BudgetBucket) {
+        viewModelScope.launch {
+            repository.updateCategoryBucket(categoryId, bucket)
         }
     }
 

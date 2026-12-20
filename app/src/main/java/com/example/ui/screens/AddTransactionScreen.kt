@@ -70,6 +70,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -84,6 +85,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.SubcomposeAsyncImage
+import coil.request.ImageRequest
+import com.example.data.local.CapturedTransactionEntity
 import com.example.data.local.CategoryEntity
 import com.example.data.local.TransactionEntity
 import com.example.data.local.TransactionType
@@ -113,36 +116,50 @@ fun AddTransactionScreen(
     onSave: (TransactionEntity) -> Unit,
     onDelete: (TransactionEntity) -> Unit,
     onCancel: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    txId: Long = existingTransaction?.id ?: -1L,
+    prefilledCaptured: CapturedTransactionEntity? = null
 ) {
-    val isEdit = existingTransaction != null
-    val txType = existingTransaction?.type ?: initialType
+    val isEdit = existingTransaction != null || txId > 0L
+    val txType = existingTransaction?.type ?: prefilledCaptured?.type ?: initialType
     val isIncome = txType == TransactionType.INCOME
-    var amountText by remember(existingTransaction) {
+    var initializedFromExisting by rememberSaveable(txId, prefilledCaptured?.id ?: -1L) {
+        mutableStateOf(existingTransaction != null || prefilledCaptured != null)
+    }
+    var amountText by rememberSaveable(txId, prefilledCaptured?.id ?: -1L) {
         mutableStateOf(
-            if (existingTransaction != null) {
-                String.format(Locale.US, "%.2f", existingTransaction.amount)
-            } else {
-                ""
+            when {
+                existingTransaction != null -> String.format(Locale.US, "%.2f", existingTransaction.amount)
+                prefilledCaptured != null -> String.format(Locale.US, "%.2f", prefilledCaptured.amount)
+                else -> ""
             }
         )
     }
-    var titleText by remember(existingTransaction) {
-        mutableStateOf(existingTransaction?.title ?: "")
+    var titleText by rememberSaveable(txId, prefilledCaptured?.id ?: -1L) {
+        mutableStateOf(existingTransaction?.title ?: prefilledCaptured?.title ?: "")
     }
-    var selectedCategory by remember(existingTransaction, initialType) {
+    var selectedCategory by rememberSaveable(txId, prefilledCaptured?.id ?: -1L, initialType) {
         mutableStateOf(
             existingTransaction?.categoryName
+                ?: prefilledCaptured?.suggestedCategory
                 ?: if (initialType == TransactionType.INCOME) "Salary" else "Food"
         )
     }
-    var selectedPaymentMethod by remember(existingTransaction) {
-        mutableStateOf(existingTransaction?.paymentMethod ?: "Debit Card")
+    var selectedPaymentMethod by rememberSaveable(txId, prefilledCaptured?.id ?: -1L) {
+        mutableStateOf(
+            existingTransaction?.paymentMethod
+                ?: prefilledCaptured?.paymentMethod
+                ?: "Debit Card"
+        )
     }
-    var selectedTimestamp by remember(existingTransaction) {
-        mutableLongStateOf(existingTransaction?.timestamp ?: System.currentTimeMillis())
+    var selectedTimestamp by rememberSaveable(txId, prefilledCaptured?.id ?: -1L) {
+        mutableLongStateOf(
+            existingTransaction?.timestamp
+                ?: prefilledCaptured?.timestamp
+                ?: System.currentTimeMillis()
+        )
     }
-    var receiptUri by remember(existingTransaction) {
+    var receiptUri by rememberSaveable(txId, prefilledCaptured?.id ?: -1L) {
         mutableStateOf(existingTransaction?.receiptImageUri)
     }
     val context = LocalContext.current
@@ -150,20 +167,53 @@ fun AddTransactionScreen(
     var showDatePicker by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var isSavingReceipt by remember { mutableStateOf(false) }
+    var isSavingTx by remember { mutableStateOf(false) }
     var validationError by remember { mutableStateOf<String?>(null) }
-    val sessionCreatedUris = remember(existingTransaction?.id) { mutableListOf<String>() }
+    val sessionCreatedUris = rememberSaveable(txId, prefilledCaptured?.id ?: -1L) { arrayListOf<String>() }
+
+    LaunchedEffect(existingTransaction?.id, prefilledCaptured?.id) {
+        if (!initializedFromExisting) {
+            if (existingTransaction != null) {
+                amountText = String.format(Locale.US, "%.2f", existingTransaction.amount)
+                titleText = existingTransaction.title
+                selectedCategory = existingTransaction.categoryName
+                selectedPaymentMethod = existingTransaction.paymentMethod
+                selectedTimestamp = existingTransaction.timestamp
+                if (receiptUri.isNullOrBlank()) {
+                    receiptUri = existingTransaction.receiptImageUri
+                }
+                initializedFromExisting = true
+            } else if (prefilledCaptured != null) {
+                amountText = String.format(Locale.US, "%.2f", prefilledCaptured.amount)
+                titleText = prefilledCaptured.title
+                selectedCategory = prefilledCaptured.suggestedCategory
+                selectedPaymentMethod = prefilledCaptured.paymentMethod
+                selectedTimestamp = prefilledCaptured.timestamp
+                initializedFromExisting = true
+            }
+        }
+    }
 
     LaunchedEffect(existingTransaction?.id, existingTransaction?.receiptImageUri) {
-        val current = existingTransaction?.receiptImageUri
-        if (!current.isNullOrBlank() && current.startsWith("content://")) {
-            val migrated = ImageStorageHelper.persistPickedImage(
+        val current = existingTransaction?.receiptImageUri ?: return@LaunchedEffect
+        val upgraded = when {
+            current.startsWith("content://") -> ImageStorageHelper.persistPickedImage(
                 context = context,
                 sourceUri = Uri.parse(current),
                 subdirectory = ImageStorageHelper.RECEIPT_IMAGES_DIR
             )
-            if (migrated != null) {
-                sessionCreatedUris.add(migrated)
-                receiptUri = migrated
+            current.startsWith("http://", ignoreCase = true) ||
+                current.startsWith("https://", ignoreCase = true) -> ImageStorageHelper.persistImageFromUrl(
+                context = context,
+                urlString = current,
+                subdirectory = ImageStorageHelper.RECEIPT_IMAGES_DIR
+            )
+            else -> null
+        }
+        if (upgraded != null) {
+            sessionCreatedUris.add(upgraded)
+            if (receiptUri == current || receiptUri.isNullOrBlank()) {
+                receiptUri = upgraded
             }
         }
     }
@@ -716,7 +766,10 @@ fun AddTransactionScreen(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 SubcomposeAsyncImage(
-                                    model = receiptUri,
+                                    model = ImageRequest.Builder(context)
+                                        .data(ImageStorageHelper.toCoilModel(receiptUri))
+                                        .crossfade(true)
+                                        .build(),
                                     contentDescription = "Attached receipt photo",
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier
@@ -810,25 +863,22 @@ fun AddTransactionScreen(
                     // Action Buttons
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Button(
-                            enabled = !isSavingReceipt,
+                            enabled = !isSavingReceipt && !isSavingTx,
                             onClick = {
                                 val parsedAmount = amountText.replace(",", "").trim().toDoubleOrNull()
                                 if (parsedAmount == null || parsedAmount <= 0.0) {
                                     validationError = "Please enter a valid amount greater than 0."
                                     return@Button
                                 }
+                                isSavingTx = true
                                 val finalTitle = titleText.trim().ifBlank { selectedCategory }
                                 sessionCreatedUris
                                     .filter { it != receiptUri }
                                     .forEach { ImageStorageHelper.deleteOwnedImage(context, it) }
                                 sessionCreatedUris.clear()
-                                val previousUri = existingTransaction?.receiptImageUri
-                                if (previousUri != null && previousUri != receiptUri) {
-                                    ImageStorageHelper.deleteOwnedImage(context, previousUri)
-                                }
                                 onSave(
                                     TransactionEntity(
-                                        id = existingTransaction?.id ?: 0L,
+                                        id = existingTransaction?.id ?: if (txId > 0L) txId else 0L,
                                         title = finalTitle,
                                         amount = parsedAmount,
                                         type = txType,
@@ -836,7 +886,9 @@ fun AddTransactionScreen(
                                         paymentMethod = selectedPaymentMethod,
                                         timestamp = selectedTimestamp,
                                         receiptImageUri = receiptUri,
-                                        notes = existingTransaction?.notes ?: ""
+                                        notes = existingTransaction?.notes
+                                            ?: prefilledCaptured?.let { "Auto-captured from ${it.sourceLabel}" }
+                                            ?: ""
                                     )
                                 )
                             },

@@ -28,13 +28,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.TrendingDown
 import androidx.compose.material.icons.automirrored.outlined.TrendingUp
 import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FilterList
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.PieChart
 import androidx.compose.material.icons.outlined.Restaurant
 import androidx.compose.material.icons.outlined.Savings
+import androidx.compose.material.icons.outlined.ShoppingBag
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -45,6 +50,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -62,18 +68,22 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.local.BudgetBucket
 import com.example.ui.theme.SereneTheme
 import com.example.ui.viewmodel.CategoryBreakdownItem
 import com.example.ui.viewmodel.InsightsUiState
 import com.example.ui.viewmodel.MonthYearKey
 import com.example.ui.viewmodel.MonthlyComparisonBar
+import com.example.util.BucketSummary
 import com.example.util.LkrFormatter
+import com.example.util.SalaryRuleSummary
 import java.io.OutputStream
 import java.util.Locale
 import kotlin.math.atan2
@@ -84,6 +94,8 @@ fun InsightsScreen(
     state: InsightsUiState,
     onStepMonth: (Int) -> Unit,
     onSelectMonth: (MonthYearKey) -> Unit,
+    onEditSalaryClick: () -> Unit,
+    onManageCategoriesClick: () -> Unit,
     onWritePdfReport: (OutputStream) -> Unit,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -449,6 +461,16 @@ fun InsightsScreen(
                         }
                     }
                 }
+            }
+
+            // 50/30/20 Salary Rule Card
+            item {
+                FiftyThirtyTwentyRuleCard(
+                    selectedMonth = state.selectedMonth,
+                    summary = state.salaryRule,
+                    onEditSalaryClick = onEditSalaryClick,
+                    onManageCategoriesClick = onManageCategoriesClick
+                )
             }
 
             // Donut Chart & Category Breakdown
@@ -1098,3 +1120,322 @@ private fun SixMonthComparisonCard(
         }
     }
 }
+
+@Composable
+private fun FiftyThirtyTwentyRuleCard(
+    selectedMonth: MonthYearKey,
+    summary: SalaryRuleSummary,
+    onEditSalaryClick: () -> Unit,
+    onManageCategoriesClick: () -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = SereneTheme.colors.surfaceContainerLowest),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("insights_salary_rule_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(SereneTheme.colors.primaryFixed),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.PieChart,
+                            contentDescription = null,
+                            tint = SereneTheme.colors.onPrimaryFixed,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = "50 / 30 / 20 Salary Rule",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = when {
+                                summary.isCustomSalary -> "Fixed salary: ${LkrFormatter.format(summary.salaryBase)}"
+                                summary.hasSalaryBase -> "From ${selectedMonth.shortMonth()} income: ${LkrFormatter.format(summary.salaryBase)}"
+                                else -> "Set monthly salary or log income"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = onEditSalaryClick,
+                    shape = CircleShape,
+                    color = SereneTheme.colors.surfaceContainer,
+                    modifier = Modifier.testTag("insights_edit_salary_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Edit,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = if (summary.isCustomSalary) "Edit" else "Set Salary",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+
+            if (!summary.hasSalaryBase) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = SereneTheme.colors.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Allocate 50% to Needs, 30% to Wants, and 20% to Savings. Set your monthly salary or record an income entry for ${selectedMonth.shortMonth()} to track live splits.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Button(
+                            onClick = onEditSalaryClick,
+                            shape = CircleShape
+                        ) {
+                            Text("Set Monthly Salary")
+                        }
+                    }
+                }
+            } else {
+                // Proportional stacked allocation bar (Actual vs Ideal 50/30/20 guide)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Actual Allocation",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "Target: 50% • 30% • 20%",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.outline
+                        )
+                    }
+
+                    val needsW = (summary.needs.actualPercent / 100f).coerceAtLeast(0f)
+                    val wantsW = (summary.wants.actualPercent / 100f).coerceAtLeast(0f)
+                    val savingsW = (summary.savings.actualPercent / 100f).coerceAtLeast(0f)
+                    val totalW = (needsW + wantsW + savingsW).coerceAtLeast(0.01f)
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(12.dp)
+                            .clip(CircleShape)
+                            .background(SereneTheme.colors.surfaceContainerHigh),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        if (needsW > 0f) {
+                            Box(
+                                modifier = Modifier
+                                    .weight((needsW / totalW).coerceAtLeast(0.02f))
+                                    .fillMaxHeight()
+                                    .background(
+                                        if (summary.needs.isOnTrack) MaterialTheme.colorScheme.primary
+                                        else SereneTheme.colors.expense
+                                    )
+                            )
+                        }
+                        if (wantsW > 0f) {
+                            Box(
+                                modifier = Modifier
+                                    .weight((wantsW / totalW).coerceAtLeast(0.02f))
+                                    .fillMaxHeight()
+                                    .background(
+                                        if (summary.wants.isOnTrack) MaterialTheme.colorScheme.secondary
+                                        else SereneTheme.colors.expense
+                                    )
+                            )
+                        }
+                        if (savingsW > 0f) {
+                            Box(
+                                modifier = Modifier
+                                    .weight((savingsW / totalW).coerceAtLeast(0.02f))
+                                    .fillMaxHeight()
+                                    .background(SereneTheme.colors.income)
+                            )
+                        }
+                    }
+                }
+
+                // Individual bucket progress cards
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SalaryRuleBucketRow(
+                        bucketSummary = summary.needs,
+                        icon = Icons.Outlined.Home,
+                        accentColor = if (summary.needs.isOnTrack) MaterialTheme.colorScheme.primary else SereneTheme.colors.expense,
+                        containerColor = SereneTheme.colors.surfaceContainerLow
+                    )
+                    SalaryRuleBucketRow(
+                        bucketSummary = summary.wants,
+                        icon = Icons.Outlined.ShoppingBag,
+                        accentColor = if (summary.wants.isOnTrack) MaterialTheme.colorScheme.secondary else SereneTheme.colors.expense,
+                        containerColor = SereneTheme.colors.surfaceContainerLow
+                    )
+                    SalaryRuleBucketRow(
+                        bucketSummary = summary.savings,
+                        icon = Icons.Outlined.Savings,
+                        accentColor = if (summary.savings.isOnTrack) SereneTheme.colors.income else SereneTheme.colors.expense,
+                        containerColor = SereneTheme.colors.surfaceContainerLow
+                    )
+                }
+
+                TextButton(
+                    onClick = onManageCategoriesClick,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("insights_configure_buckets_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Category,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Customize Needs & Wants Categories")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SalaryRuleBucketRow(
+    bucketSummary: BucketSummary,
+    icon: ImageVector,
+    accentColor: Color,
+    containerColor: Color
+) {
+    val isSavings = bucketSummary.bucket == BudgetBucket.SAVINGS
+    val statusText = when {
+        isSavings && bucketSummary.remainingOrDelta >= 0 ->
+            "Ahead by ${LkrFormatter.formatCompactK(bucketSummary.remainingOrDelta)}"
+        isSavings ->
+            "Need ${LkrFormatter.formatCompactK(-bucketSummary.remainingOrDelta)} more"
+        bucketSummary.remainingOrDelta >= 0 ->
+            "${LkrFormatter.formatCompactK(bucketSummary.remainingOrDelta)} left"
+        else ->
+            "Over by ${LkrFormatter.formatCompactK(-bucketSummary.remainingOrDelta)}"
+    }
+    val progress = if (bucketSummary.targetAmount > 0.0) {
+        (bucketSummary.actualAmount / bucketSummary.targetAmount).toFloat().coerceIn(0f, 1f)
+    } else 0f
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = containerColor,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(accentColor.copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = accentColor,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = "${bucketSummary.bucket.shortLabel} (${bucketSummary.targetPercent}%)",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "${LkrFormatter.format(bucketSummary.actualAmount)} / ${LkrFormatter.format(bucketSummary.targetAmount)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = "${bucketSummary.actualPercent.toInt().coerceAtLeast(0)}%",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = accentColor
+                    )
+                    Text(
+                        text = statusText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (bucketSummary.isOnTrack) MaterialTheme.colorScheme.onSurfaceVariant else SereneTheme.colors.expense
+                    )
+                }
+            }
+
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(CircleShape),
+                color = accentColor,
+                trackColor = SereneTheme.colors.surfaceContainerHigh,
+                strokeCap = StrokeCap.Round
+            )
+        }
+    }
+}
+

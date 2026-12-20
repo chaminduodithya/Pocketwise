@@ -39,6 +39,7 @@ import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.Restore
@@ -74,7 +75,10 @@ import kotlinx.coroutines.launch
 fun SettingsScreen(
     userPrefs: UserPrefs,
     categories: List<CategoryEntity>,
+    pendingCapturedCount: Int = 0,
     onEditBalanceClick: () -> Unit,
+    onEditSalaryBudgetClick: () -> Unit,
+    onAutoCaptureClick: () -> Unit,
     onManageCategoriesClick: () -> Unit,
     onThemeSelect: (ThemeMode) -> Unit,
     onGenerateCsv: suspend () -> String,
@@ -322,6 +326,71 @@ fun SettingsScreen(
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .clip(CircleShape)
+                                                .background(SereneTheme.colors.surfaceContainer),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Savings,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                        Column {
+                                            Text(
+                                                text = "50/30/20 Monthly Salary",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Text(
+                                                text = if (userPrefs.monthlySalaryBudget > 0.0) {
+                                                    LkrFormatter.format(userPrefs.monthlySalaryBudget)
+                                                } else {
+                                                    "Auto (Monthly Income)"
+                                                },
+                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    }
+
+                                    Surface(
+                                        onClick = onEditSalaryBudgetClick,
+                                        shape = CircleShape,
+                                        color = SereneTheme.colors.surfaceContainer,
+                                        modifier = Modifier.testTag("settings_edit_salary_budget")
+                                    ) {
+                                        Text(
+                                            text = "Edit",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = SereneTheme.colors.surfaceContainerLowest,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(14.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
                                         Box(
@@ -368,6 +437,38 @@ fun SettingsScreen(
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            // Section 1b: Bank Notification Auto-Capture
+            item {
+                val statusSubtitle = when {
+                    pendingCapturedCount > 0 -> "$pendingCapturedCount alert${if (pendingCapturedCount == 1) "" else "s"} waiting for review"
+                    userPrefs.autoCaptureEnabled && userPrefs.autoCaptureAutoSave -> "On • Auto-saving straight to ledger"
+                    userPrefs.autoCaptureEnabled -> "On • Holding alerts in review queue"
+                    else -> "Off • Tap to set up local bank alert capture"
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SettingsSectionHeader(
+                        icon = Icons.Outlined.NotificationsActive,
+                        title = "BANK AUTO-CAPTURE"
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = SereneTheme.colors.surfaceContainerLow,
+                        shadowElevation = 1.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(6.dp)) {
+                            ActionSettingRow(
+                                icon = Icons.Outlined.NotificationsActive,
+                                title = "Notification Auto-Capture",
+                                subtitle = statusSubtitle,
+                                tag = "settings_auto_capture_row",
+                                onClick = onAutoCaptureClick
+                            )
                         }
                     }
                 }

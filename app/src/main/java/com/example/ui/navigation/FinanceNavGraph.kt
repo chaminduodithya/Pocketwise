@@ -41,8 +41,10 @@ import com.example.ui.components.FinanceStackTopBar
 import com.example.ui.components.FinanceTabTopBar
 import com.example.ui.components.FinanceTransactionSpeedDialFab
 import com.example.ui.components.SetBalanceDialog
+import com.example.ui.components.SetSalaryBudgetDialog
 import com.example.ui.screens.ActivityScreen
 import com.example.ui.screens.AddTransactionScreen
+import com.example.ui.screens.AutoCaptureScreen
 import com.example.ui.screens.CreateGoalScreen
 import com.example.ui.screens.GoalsScreen
 import com.example.ui.screens.HomeScreen
@@ -61,6 +63,7 @@ object Routes {
     const val ADD_TRANSACTION = "add_transaction"
     const val CREATE_GOAL = "create_goal"
     const val SETTINGS = "settings"
+    const val AUTO_CAPTURE = "auto_capture"
     const val MANAGE_CATEGORIES = "manage_categories"
 }
 
@@ -71,6 +74,7 @@ fun FinanceTrackerApp(viewModel: FinanceViewModel) {
     val transactions by viewModel.allTransactions.collectAsStateWithLifecycle()
     val goals by viewModel.allGoals.collectAsStateWithLifecycle()
     val categories by viewModel.allCategories.collectAsStateWithLifecycle()
+    val capturedItems by viewModel.capturedTransactions.collectAsStateWithLifecycle()
     val activityFilter by viewModel.activityFilter.collectAsStateWithLifecycle()
     val insightsState by viewModel.insightsUiState.collectAsStateWithLifecycle()
 
@@ -82,6 +86,7 @@ fun FinanceTrackerApp(viewModel: FinanceViewModel) {
     val scope = rememberCoroutineScope()
 
     var showSetBalanceDialog by remember { mutableStateOf(false) }
+    var showSalaryBudgetDialog by remember { mutableStateOf(false) }
     var showProfileDialog by remember { mutableStateOf(false) }
     var fabExpanded by remember { mutableStateOf(false) }
 
@@ -171,6 +176,14 @@ fun FinanceTrackerApp(viewModel: FinanceViewModel) {
                             onProfileClick = { showProfileDialog = true }
                         )
                     }
+                    currentRoute == Routes.AUTO_CAPTURE -> {
+                        FinanceStackTopBar(
+                            title = "Bank Auto-Capture",
+                            userName = userPrefs.userName,
+                            onBackClick = { navController.popBackStack() },
+                            onProfileClick = { showProfileDialog = true }
+                        )
+                    }
                     currentRoute == Routes.MANAGE_CATEGORIES -> {
                         FinanceStackTopBar(
                             title = "Manage Categories",
@@ -234,7 +247,8 @@ fun FinanceTrackerApp(viewModel: FinanceViewModel) {
                             onTransactionClick = { txId ->
                                 navController.navigate("${Routes.ADD_TRANSACTION}?txId=$txId&defaultType=EXPENSE")
                             },
-                            onInsightClick = { navigateToTab(Routes.INSIGHTS) }
+                            onInsightClick = { navigateToTab(Routes.INSIGHTS) },
+                            onPendingAlertsClick = { navController.navigate(Routes.AUTO_CAPTURE) }
                         )
                     }
 
@@ -268,7 +282,9 @@ fun FinanceTrackerApp(viewModel: FinanceViewModel) {
                                         viewModel.restoreDeletedTransaction(tx)
                                     }
                                 }
-                            }
+                            },
+                            pendingCapturedCount = capturedItems.size,
+                            onPendingAlertsClick = { navController.navigate(Routes.AUTO_CAPTURE) }
                         )
                     }
 
@@ -294,13 +310,15 @@ fun FinanceTrackerApp(viewModel: FinanceViewModel) {
                             state = insightsState,
                             onStepMonth = viewModel::stepInsightsMonth,
                             onSelectMonth = viewModel::selectInsightsMonth,
+                            onEditSalaryClick = { showSalaryBudgetDialog = true },
+                            onManageCategoriesClick = { navController.navigate(Routes.MANAGE_CATEGORIES) },
                             onWritePdfReport = viewModel::writeInsightsPdf,
                             onShowMessage = ::showToast
                         )
                     }
 
                     composable(
-                        route = "${Routes.ADD_TRANSACTION}?txId={txId}&defaultType={defaultType}",
+                        route = "${Routes.ADD_TRANSACTION}?txId={txId}&defaultType={defaultType}&capturedId={capturedId}",
                         arguments = listOf(
                             navArgument("txId") {
                                 type = NavType.LongType
@@ -309,24 +327,41 @@ fun FinanceTrackerApp(viewModel: FinanceViewModel) {
                             navArgument("defaultType") {
                                 type = NavType.StringType
                                 defaultValue = TransactionType.EXPENSE.name
+                            },
+                            navArgument("capturedId") {
+                                type = NavType.LongType
+                                defaultValue = -1L
                             }
                         )
                     ) { entry ->
                         val txId = entry.arguments?.getLong("txId") ?: -1L
+                        val capturedId = entry.arguments?.getLong("capturedId") ?: -1L
                         val typeArg = entry.arguments?.getString("defaultType") ?: TransactionType.EXPENSE.name
                         val defaultType = runCatching { TransactionType.valueOf(typeArg) }
                             .getOrDefault(TransactionType.EXPENSE)
                         val existing = transactions.firstOrNull { it.id == txId }
+                        val prefilledCaptured = capturedItems.firstOrNull { it.id == capturedId }
 
                         AddTransactionScreen(
                             existingTransaction = existing,
                             initialType = defaultType,
                             bankName = userPrefs.bankName,
                             categories = categories,
+                            txId = txId,
+                            prefilledCaptured = prefilledCaptured,
                             onSave = { entity ->
                                 viewModel.saveTransaction(entity) {
+                                    if (capturedId > 0L) {
+                                        viewModel.dismissCaptured(capturedId)
+                                    }
                                     navController.popBackStack()
-                                    showToast(if (existing != null) "Transaction updated" else "Transaction saved")
+                                    showToast(
+                                        when {
+                                            existing != null -> "Transaction updated"
+                                            capturedId > 0L -> "Captured alert approved & saved"
+                                            else -> "Transaction saved"
+                                        }
+                                    )
                                 }
                             },
                             onDelete = { entity ->
@@ -353,6 +388,7 @@ fun FinanceTrackerApp(viewModel: FinanceViewModel) {
                         CreateGoalScreen(
                             existingGoal = existing,
                             bankBalance = userPrefs.bankBalance,
+                            goalId = goalId,
                             onSave = { entity ->
                                 viewModel.saveGoal(entity) {
                                     navController.popBackStack()
@@ -367,7 +403,10 @@ fun FinanceTrackerApp(viewModel: FinanceViewModel) {
                         SettingsScreen(
                             userPrefs = userPrefs,
                             categories = categories,
+                            pendingCapturedCount = capturedItems.size,
                             onEditBalanceClick = { showSetBalanceDialog = true },
+                            onEditSalaryBudgetClick = { showSalaryBudgetDialog = true },
+                            onAutoCaptureClick = { navController.navigate(Routes.AUTO_CAPTURE) },
                             onManageCategoriesClick = { navController.navigate(Routes.MANAGE_CATEGORIES) },
                             onThemeSelect = { mode ->
                                 viewModel.setThemeMode(mode)
@@ -380,12 +419,58 @@ fun FinanceTrackerApp(viewModel: FinanceViewModel) {
                         )
                     }
 
+                    composable(Routes.AUTO_CAPTURE) {
+                        AutoCaptureScreen(
+                            userPrefs = userPrefs,
+                            capturedItems = capturedItems,
+                            onToggleEnabled = { enabled ->
+                                viewModel.setAutoCaptureEnabled(enabled)
+                                showToast(
+                                    if (enabled) "Bank Auto-Capture enabled"
+                                    else "Bank Auto-Capture paused"
+                                )
+                            },
+                            onToggleAutoSave = { autoSave ->
+                                viewModel.setAutoCaptureAutoSave(autoSave)
+                                showToast(
+                                    if (autoSave) "Alerts will save directly to ledger"
+                                    else "Alerts will wait in Review Queue"
+                                )
+                            },
+                            onUpdateSources = viewModel::setAutoCaptureSources,
+                            onApprove = { item ->
+                                viewModel.approveCaptured(item)
+                                showToast("Added \"${item.title}\" to transactions")
+                            },
+                            onApproveAll = {
+                                val count = capturedItems.size
+                                viewModel.approveAllCaptured(capturedItems)
+                                showToast("Approved $count captured alert${if (count == 1) "" else "s"}")
+                            },
+                            onEditCaptured = { item ->
+                                navController.navigate(
+                                    "${Routes.ADD_TRANSACTION}?txId=-1&defaultType=${item.type.name}&capturedId=${item.id}"
+                                )
+                            },
+                            onDismiss = { id ->
+                                viewModel.dismissCaptured(id)
+                                showToast("Alert dismissed")
+                            },
+                            onTestAndQueue = viewModel::testAndQueueAlert,
+                            onShowMessage = ::showToast
+                        )
+                    }
+
                     composable(Routes.MANAGE_CATEGORIES) {
                         ManageCategoriesScreen(
                             categories = categories,
-                            onAddCategory = { name, iconKey, colorHex ->
-                                viewModel.addCategory(name, iconKey, colorHex)
+                            onAddCategory = { name, iconKey, colorHex, bucket ->
+                                viewModel.addCategory(name, iconKey, colorHex, bucket)
                                 showToast("Added category \"$name\"")
+                            },
+                            onUpdateCategoryBucket = { id, bucket ->
+                                viewModel.updateCategoryBucket(id, bucket)
+                                showToast("Assigned to ${bucket.shortLabel} (${bucket.targetPercent}%)")
                             },
                             onDeleteCategory = { id ->
                                 viewModel.deleteCategory(id)
@@ -422,6 +507,21 @@ fun FinanceTrackerApp(viewModel: FinanceViewModel) {
                     viewModel.setBankBalance(newBalance, newBank)
                     showSetBalanceDialog = false
                     showToast("Bank balance updated")
+                }
+            )
+        }
+
+        if (showSalaryBudgetDialog) {
+            SetSalaryBudgetDialog(
+                currentSalaryBudget = userPrefs.monthlySalaryBudget,
+                onDismiss = { showSalaryBudgetDialog = false },
+                onSave = { newSalary ->
+                    viewModel.setMonthlySalaryBudget(newSalary)
+                    showSalaryBudgetDialog = false
+                    showToast(
+                        if (newSalary > 0.0) "Monthly salary rule updated"
+                        else "50/30/20 rule set to follow monthly income"
+                    )
                 }
             )
         }

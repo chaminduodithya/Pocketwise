@@ -70,8 +70,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.SubcomposeAsyncImage
+import coil.request.ImageRequest
 import com.example.data.local.SavingsGoalEntity
 import com.example.ui.theme.SereneTheme
+import com.example.util.ImageStorageHelper
 import com.example.util.LkrFormatter
 
 @Composable
@@ -456,14 +458,18 @@ private fun GoalWishlistCard(
                     .aspectRatio(1.79f)
                     .background(SereneTheme.colors.surfaceContainer)
             ) {
+                val context = LocalContext.current
                 if (!goal.imageUri.isNullOrBlank()) {
                     SubcomposeAsyncImage(
-                        model = goal.imageUri,
+                        model = ImageRequest.Builder(context)
+                            .data(ImageStorageHelper.toCoilModel(goal.imageUri))
+                            .crossfade(true)
+                            .build(),
                         contentDescription = goal.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
                         error = {
-                            GoalImagePlaceholder(goalName = goal.name)
+                            GoalImagePlaceholder(goalName = goal.name, isUnavailable = true)
                         }
                     )
                 } else {
@@ -718,7 +724,10 @@ private fun GoalWishlistCard(
 }
 
 @Composable
-private fun GoalImagePlaceholder(goalName: String) {
+private fun GoalImagePlaceholder(
+    goalName: String,
+    isUnavailable: Boolean = false
+) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -743,6 +752,16 @@ private fun GoalImagePlaceholder(goalName: String) {
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 24.dp)
             )
+            if (isUnavailable) {
+                Text(
+                    text = "Photo unavailable • Tap Edit to re-upload",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 24.dp)
+                )
+            }
         }
     }
 }

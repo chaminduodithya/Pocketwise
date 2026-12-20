@@ -60,6 +60,7 @@ import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,6 +77,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import coil.compose.SubcomposeAsyncImage
+import coil.request.ImageRequest
 import com.example.data.local.SavingsGoalEntity
 import com.example.ui.theme.SereneTheme
 import com.example.util.HotlinkedImages
@@ -90,41 +92,68 @@ fun CreateGoalScreen(
     bankBalance: Double,
     onSave: (SavingsGoalEntity) -> Unit,
     onDiscard: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    goalId: Long = existingGoal?.id ?: -1L
 ) {
-    val isEdit = existingGoal != null
-    var itemName by remember(existingGoal) { mutableStateOf(existingGoal?.name ?: "") }
-    var targetPriceText by remember(existingGoal) {
+    val isEdit = existingGoal != null || goalId > 0L
+    var initializedFromExisting by rememberSaveable(goalId) { mutableStateOf(existingGoal != null) }
+    var itemName by rememberSaveable(goalId) { mutableStateOf(existingGoal?.name ?: "") }
+    var targetPriceText by rememberSaveable(goalId) {
         mutableStateOf(
             if (existingGoal != null) String.format(Locale.US, "%.2f", existingGoal.targetAmount) else ""
         )
     }
-    var storeUrl by remember(existingGoal) { mutableStateOf(existingGoal?.storeUrl ?: "") }
-    var storeLabel by remember(existingGoal) { mutableStateOf(existingGoal?.storeLabel ?: "") }
-    var notes by remember(existingGoal) { mutableStateOf(existingGoal?.notes ?: "") }
-    var imageUri by remember(existingGoal) { mutableStateOf(existingGoal?.imageUri) }
-    var allocatedAmount by remember(existingGoal) {
+    var storeUrl by rememberSaveable(goalId) { mutableStateOf(existingGoal?.storeUrl ?: "") }
+    var storeLabel by rememberSaveable(goalId) { mutableStateOf(existingGoal?.storeLabel ?: "") }
+    var notes by rememberSaveable(goalId) { mutableStateOf(existingGoal?.notes ?: "") }
+    var imageUri by rememberSaveable(goalId) { mutableStateOf(existingGoal?.imageUri) }
+    var allocatedAmount by rememberSaveable(goalId) {
         mutableDoubleStateOf(existingGoal?.allocatedAmount ?: 0.0)
     }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var showWebUrlDialog by remember { mutableStateOf(false) }
     var isSavingImage by remember { mutableStateOf(false) }
+    var isSavingGoal by remember { mutableStateOf(false) }
     var validationError by remember { mutableStateOf<String?>(null) }
-    val sessionCreatedUris = remember(existingGoal?.id) { mutableListOf<String>() }
+    val sessionCreatedUris = rememberSaveable(goalId) { arrayListOf<String>() }
 
-    // Best-effort upgrade for any legacy content:// URI from earlier versions while still readable
+    LaunchedEffect(existingGoal?.id) {
+        if (existingGoal != null && !initializedFromExisting) {
+            itemName = existingGoal.name
+            targetPriceText = String.format(Locale.US, "%.2f", existingGoal.targetAmount)
+            storeUrl = existingGoal.storeUrl
+            storeLabel = existingGoal.storeLabel
+            notes = existingGoal.notes
+            if (imageUri.isNullOrBlank()) {
+                imageUri = existingGoal.imageUri
+            }
+            allocatedAmount = existingGoal.allocatedAmount
+            initializedFromExisting = true
+        }
+    }
+
+    // Best-effort upgrade for any legacy content:// or remote http(s):// image URI into permanent local storage
     LaunchedEffect(existingGoal?.id, existingGoal?.imageUri) {
-        val current = existingGoal?.imageUri
-        if (!current.isNullOrBlank() && current.startsWith("content://")) {
-            val migrated = ImageStorageHelper.persistPickedImage(
+        val current = existingGoal?.imageUri ?: return@LaunchedEffect
+        val upgraded = when {
+            current.startsWith("content://") -> ImageStorageHelper.persistPickedImage(
                 context = context,
                 sourceUri = Uri.parse(current),
                 subdirectory = ImageStorageHelper.GOAL_IMAGES_DIR
             )
-            if (migrated != null) {
-                sessionCreatedUris.add(migrated)
-                imageUri = migrated
+            current.startsWith("http://", ignoreCase = true) ||
+                current.startsWith("https://", ignoreCase = true) -> ImageStorageHelper.persistImageFromUrl(
+                context = context,
+                urlString = current,
+                subdirectory = ImageStorageHelper.GOAL_IMAGES_DIR
+            )
+            else -> null
+        }
+        if (upgraded != null) {
+            sessionCreatedUris.add(upgraded)
+            if (imageUri == current || imageUri.isNullOrBlank()) {
+                imageUri = upgraded
             }
         }
     }
@@ -241,13 +270,28 @@ fun CreateGoalScreen(
                         text = if (imageUri != null) "Change Photo" else "Sample Preview",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.clickable {
+                        modifier = Modifier.clickable(enabled = !isSavingImage) {
                             if (imageUri != null) {
                                 photoPickerLauncher.launch(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                 )
                             } else {
-                                imageUri = HotlinkedImages.GOAL_HEADPHONES_PREVIEW
+                                isSavingImage = true
+                                validationError = null
+                                scope.launch {
+                                    val persisted = ImageStorageHelper.persistImageFromUrl(
+                                        context = context,
+                                        urlString = HotlinkedImages.GOAL_HEADPHONES_PREVIEW,
+                                        subdirectory = ImageStorageHelper.GOAL_IMAGES_DIR
+                                    )
+                                    isSavingImage = false
+                                    if (persisted != null) {
+                                        sessionCreatedUris.add(persisted)
+                                        imageUri = persisted
+                                    } else {
+                                        imageUri = HotlinkedImages.GOAL_HEADPHONES_PREVIEW
+                                    }
+                                }
                             }
                         }
                     )
@@ -365,7 +409,10 @@ fun CreateGoalScreen(
                     ) {
                         if (imageUri != null) {
                             SubcomposeAsyncImage(
-                                model = imageUri,
+                                model = ImageRequest.Builder(context)
+                                    .data(ImageStorageHelper.toCoilModel(imageUri))
+                                    .crossfade(true)
+                                    .build(),
                                 contentDescription = "Selected goal image",
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize(),
@@ -767,7 +814,7 @@ fun CreateGoalScreen(
                 modifier = Modifier.padding(top = 4.dp, bottom = 12.dp)
             ) {
                 Button(
-                    enabled = !isSavingImage,
+                    enabled = !isSavingImage && !isSavingGoal,
                     onClick = {
                         if (itemName.isBlank()) {
                             validationError = "Please enter an item name."
@@ -777,6 +824,7 @@ fun CreateGoalScreen(
                             validationError = "Please enter a target amount greater than 0."
                             return@Button
                         }
+                        isSavingGoal = true
                         val derivedStoreLabel = storeLabel.ifBlank {
                             runCatching {
                                 val host = Uri.parse(
@@ -789,13 +837,9 @@ fun CreateGoalScreen(
                             .filter { it != imageUri }
                             .forEach { ImageStorageHelper.deleteOwnedImage(context, it) }
                         sessionCreatedUris.clear()
-                        val previousUri = existingGoal?.imageUri
-                        if (previousUri != null && previousUri != imageUri) {
-                            ImageStorageHelper.deleteOwnedImage(context, previousUri)
-                        }
                         onSave(
                             SavingsGoalEntity(
-                                id = existingGoal?.id ?: 0L,
+                                id = existingGoal?.id ?: if (goalId > 0L) goalId else 0L,
                                 name = itemName.trim(),
                                 targetAmount = parsedPrice,
                                 allocatedAmount = allocatedAmount,
@@ -863,10 +907,32 @@ fun CreateGoalScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        if (urlInput.isNotBlank()) {
-                            imageUri = urlInput.trim()
-                        }
+                        val trimmed = urlInput.trim()
                         showWebUrlDialog = false
+                        if (trimmed.isNotBlank()) {
+                            if (trimmed.startsWith("http://", ignoreCase = true) ||
+                                trimmed.startsWith("https://", ignoreCase = true)
+                            ) {
+                                isSavingImage = true
+                                validationError = null
+                                scope.launch {
+                                    val persisted = ImageStorageHelper.persistImageFromUrl(
+                                        context = context,
+                                        urlString = trimmed,
+                                        subdirectory = ImageStorageHelper.GOAL_IMAGES_DIR
+                                    )
+                                    isSavingImage = false
+                                    if (persisted != null) {
+                                        sessionCreatedUris.add(persisted)
+                                        imageUri = persisted
+                                    } else {
+                                        imageUri = trimmed
+                                    }
+                                }
+                            } else {
+                                imageUri = trimmed
+                            }
+                        }
                     }
                 ) {
                     Text("Use Image")

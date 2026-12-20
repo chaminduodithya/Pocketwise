@@ -22,7 +22,13 @@ data class UserPrefs(
     val userName: String = "Kasun",
     val themeMode: ThemeMode = ThemeMode.LIGHT,
     val lastUpdatedMillis: Long = System.currentTimeMillis(),
-    val isSeeded: Boolean = false
+    val isSeeded: Boolean = false,
+    val monthlySalaryBudget: Double = 0.0,
+    val autoCaptureEnabled: Boolean = false,
+    val autoCaptureAutoSave: Boolean = false,
+    val autoCaptureSms: Boolean = true,
+    val autoCaptureBanks: Boolean = true,
+    val autoCaptureWallets: Boolean = true
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -34,6 +40,12 @@ class UserPreferencesRepository(private val context: Context) {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val LAST_UPDATED = longPreferencesKey("last_updated")
         val IS_SEEDED = booleanPreferencesKey("is_seeded")
+        val MONTHLY_SALARY_BUDGET = doublePreferencesKey("monthly_salary_budget")
+        val AUTO_CAPTURE_ENABLED = booleanPreferencesKey("auto_capture_enabled")
+        val AUTO_CAPTURE_AUTO_SAVE = booleanPreferencesKey("auto_capture_auto_save")
+        val AUTO_CAPTURE_SMS = booleanPreferencesKey("auto_capture_sms")
+        val AUTO_CAPTURE_BANKS = booleanPreferencesKey("auto_capture_banks")
+        val AUTO_CAPTURE_WALLETS = booleanPreferencesKey("auto_capture_wallets")
     }
 
     val userPrefs: Flow<UserPrefs> = context.dataStore.data.map { prefs ->
@@ -45,7 +57,13 @@ class UserPreferencesRepository(private val context: Context) {
                 ThemeMode.valueOf(prefs[Keys.THEME_MODE] ?: ThemeMode.LIGHT.name)
             }.getOrDefault(ThemeMode.LIGHT),
             lastUpdatedMillis = prefs[Keys.LAST_UPDATED] ?: System.currentTimeMillis(),
-            isSeeded = prefs[Keys.IS_SEEDED] ?: false
+            isSeeded = prefs[Keys.IS_SEEDED] ?: false,
+            monthlySalaryBudget = (prefs[Keys.MONTHLY_SALARY_BUDGET] ?: 0.0).coerceAtLeast(0.0),
+            autoCaptureEnabled = prefs[Keys.AUTO_CAPTURE_ENABLED] ?: false,
+            autoCaptureAutoSave = prefs[Keys.AUTO_CAPTURE_AUTO_SAVE] ?: false,
+            autoCaptureSms = prefs[Keys.AUTO_CAPTURE_SMS] ?: true,
+            autoCaptureBanks = prefs[Keys.AUTO_CAPTURE_BANKS] ?: true,
+            autoCaptureWallets = prefs[Keys.AUTO_CAPTURE_WALLETS] ?: true
         )
     }
 
@@ -79,6 +97,32 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun setThemeMode(mode: ThemeMode) {
         context.dataStore.edit { prefs ->
             prefs[Keys.THEME_MODE] = mode.name
+        }
+    }
+
+    suspend fun setMonthlySalaryBudget(amount: Double) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.MONTHLY_SALARY_BUDGET] = amount.coerceAtLeast(0.0)
+        }
+    }
+
+    suspend fun setAutoCaptureEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.AUTO_CAPTURE_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setAutoCaptureAutoSave(autoSave: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.AUTO_CAPTURE_AUTO_SAVE] = autoSave
+        }
+    }
+
+    suspend fun setAutoCaptureSources(sms: Boolean, banks: Boolean, wallets: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.AUTO_CAPTURE_SMS] = sms
+            prefs[Keys.AUTO_CAPTURE_BANKS] = banks
+            prefs[Keys.AUTO_CAPTURE_WALLETS] = wallets
         }
     }
 

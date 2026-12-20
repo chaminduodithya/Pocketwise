@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SwipeLeft
@@ -93,6 +94,8 @@ fun ActivityScreen(
     onResetFilters: () -> Unit,
     onTransactionClick: (Long) -> Unit,
     onDeleteTransaction: (TransactionEntity) -> Unit,
+    pendingCapturedCount: Int = 0,
+    onPendingAlertsClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showMonthMenu by remember { mutableStateOf(false) }
@@ -159,6 +162,45 @@ fun ActivityScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 104.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            if (pendingCapturedCount > 0) {
+                item {
+                    Surface(
+                        onClick = onPendingAlertsClick,
+                        shape = RoundedCornerShape(14.dp),
+                        color = SereneTheme.colors.primaryFixed,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("activity_pending_alerts_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.NotificationsActive,
+                                contentDescription = null,
+                                tint = SereneTheme.colors.onPrimaryFixed,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "$pendingCapturedCount auto-captured alert${if (pendingCapturedCount == 1) "" else "s"} waiting",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = SereneTheme.colors.onPrimaryFixed,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "Review",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+            }
+
             // Search & Month Selector Row
             item {
                 Row(

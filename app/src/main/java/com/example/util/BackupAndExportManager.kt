@@ -4,6 +4,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.pdf.PdfDocument
+import com.example.data.local.BudgetBucket
 import com.example.data.local.CategoryEntity
 import com.example.data.local.SavingsGoalEntity
 import com.example.data.local.TransactionEntity
@@ -22,7 +23,8 @@ data class BackupPayload(
     val userName: String,
     val transactions: List<TransactionEntity>,
     val goals: List<SavingsGoalEntity>,
-    val categories: List<CategoryEntity>
+    val categories: List<CategoryEntity>,
+    val monthlySalaryBudget: Double = 0.0
 )
 
 object BackupAndExportManager {
@@ -60,6 +62,7 @@ object BackupAndExportManager {
         root.put("bankBalance", prefs.bankBalance)
         root.put("bankName", prefs.bankName)
         root.put("userName", prefs.userName)
+        root.put("monthlySalaryBudget", prefs.monthlySalaryBudget)
 
         val txArray = JSONArray()
         transactions.forEach { tx ->
@@ -99,6 +102,7 @@ object BackupAndExportManager {
                 put("iconKey", cat.iconKey)
                 put("colorHex", cat.colorHex)
                 put("isDefault", cat.isDefault)
+                put("budgetBucket", cat.budgetBucket.name)
             })
         }
         root.put("categories", catArray)
@@ -111,6 +115,7 @@ object BackupAndExportManager {
         val bankBalance = root.optDouble("bankBalance", 0.0)
         val bankName = root.optString("bankName", "Commercial Bank")
         val userName = root.optString("userName", "Kasun")
+        val monthlySalaryBudget = root.optDouble("monthlySalaryBudget", 0.0).coerceAtLeast(0.0)
 
         val txList = mutableListOf<TransactionEntity>()
         val txArray = root.optJSONArray("transactions") ?: JSONArray()
@@ -153,12 +158,17 @@ object BackupAndExportManager {
         val catArray = root.optJSONArray("categories") ?: JSONArray()
         for (i in 0 until catArray.length()) {
             val obj = catArray.getJSONObject(i)
+            val catName = obj.getString("name")
+            val bucketStr = obj.optString("budgetBucket", "")
+            val bucket = runCatching { BudgetBucket.valueOf(bucketStr) }
+                .getOrElse { BudgetRuleHelper.defaultBucketForCategoryName(catName) }
             catList.add(
                 CategoryEntity(
-                    name = obj.getString("name"),
+                    name = catName,
                     iconKey = obj.optString("iconKey", "other"),
                     colorHex = obj.optLong("colorHex", 0xFF005048L),
-                    isDefault = obj.optBoolean("isDefault", false)
+                    isDefault = obj.optBoolean("isDefault", false),
+                    budgetBucket = bucket
                 )
             )
         }
@@ -169,7 +179,8 @@ object BackupAndExportManager {
             userName = userName,
             transactions = txList,
             goals = goalList,
-            categories = catList
+            categories = catList,
+            monthlySalaryBudget = monthlySalaryBudget
         )
     }
 

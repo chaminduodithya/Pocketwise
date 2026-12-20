@@ -1,6 +1,9 @@
 package com.example.data.repository
 
 import android.content.Context
+import android.net.Uri
+import com.example.data.local.BudgetBucket
+import com.example.data.local.CapturedTransactionEntity
 import com.example.data.local.CategoryEntity
 import com.example.data.local.FinanceDao
 import com.example.data.local.SavingsGoalEntity
@@ -10,6 +13,7 @@ import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.preferences.UserPrefs
 import com.example.ui.theme.ThemeMode
 import com.example.util.BackupPayload
+import com.example.util.BankNotificationParser
 import com.example.util.HotlinkedImages
 import com.example.util.ImageStorageHelper
 import kotlinx.coroutines.flow.Flow
@@ -23,6 +27,7 @@ class FinanceRepository(
     val transactions: Flow<List<TransactionEntity>> = dao.observeTransactions()
     val goals: Flow<List<SavingsGoalEntity>> = dao.observeGoals()
     val categories: Flow<List<CategoryEntity>> = dao.observeCategories()
+    val capturedTransactions: Flow<List<CapturedTransactionEntity>> = dao.observeCapturedTransactions()
     val userPrefs: Flow<UserPrefs> = prefsRepo.userPrefs
 
     suspend fun ensureSeeded() {
@@ -60,6 +65,74 @@ class FinanceRepository(
         prefsRepo.setThemeMode(mode)
     }
 
+    suspend fun setMonthlySalaryBudget(amount: Double) {
+        prefsRepo.setMonthlySalaryBudget(amount)
+    }
+
+    suspend fun setAutoCaptureEnabled(enabled: Boolean) {
+        prefsRepo.setAutoCaptureEnabled(enabled)
+    }
+
+    suspend fun setAutoCaptureAutoSave(autoSave: Boolean) {
+        prefsRepo.setAutoCaptureAutoSave(autoSave)
+    }
+
+    suspend fun setAutoCaptureSources(sms: Boolean, banks: Boolean, wallets: Boolean) {
+        prefsRepo.setAutoCaptureSources(sms, banks, wallets)
+    }
+
+    suspend fun approveCaptured(item: CapturedTransactionEntity) {
+        saveTransaction(
+            TransactionEntity(
+                title = item.title,
+                amount = item.amount,
+                type = item.type,
+                categoryName = item.suggestedCategory,
+                paymentMethod = item.paymentMethod,
+                timestamp = item.timestamp,
+                notes = "Auto-captured from ${item.sourceLabel}"
+            )
+        )
+        dao.deleteCapturedById(item.id)
+    }
+
+    suspend fun approveAllCaptured(items: List<CapturedTransactionEntity>) {
+        items.forEach { approveCaptured(it) }
+    }
+
+    suspend fun dismissCaptured(id: Long) {
+        dao.deleteCapturedById(id)
+    }
+
+    suspend fun clearAllCaptured() {
+        dao.clearCapturedTransactions()
+    }
+
+    suspend fun testAndQueueAlert(sampleText: String, sourceTitle: String): Result<CapturedTransactionEntity> {
+        val cats = dao.getAllCategoriesOnce().map { it.name }
+        val parsed = BankNotificationParser.parse(
+            packageName = "com.google.android.apps.messaging",
+            notificationTitle = sourceTitle,
+            notificationText = sampleText,
+            timestamp = System.currentTimeMillis(),
+            availableCategories = cats.ifEmpty {
+                listOf("Food", "Salary", "Transport", "Bills", "Shopping", "Health", "Entertainment", "Other")
+            },
+            allowSms = true,
+            allowBanks = true,
+            allowWallets = true
+        ) ?: return Result.failure(
+            IllegalArgumentException("No valid LKR transaction found (OTPs, promos, and declined alerts are ignored).")
+        )
+        val entity = parsed.toEntity()
+        val insertedId = dao.insertCapturedTransaction(entity)
+        return if (insertedId == -1L) {
+            Result.failure(IllegalStateException("This alert is already in your review queue."))
+        } else {
+            Result.success(entity.copy(id = insertedId))
+        }
+    }
+
     suspend fun saveTransaction(transaction: TransactionEntity) {
         if (transaction.id == 0L) {
             dao.insertTransaction(transaction)
@@ -74,6 +147,12 @@ class FinanceRepository(
                 val netDelta = bankBalanceEffect(transaction) - bankBalanceEffect(previous)
                 if (netDelta != 0.0) {
                     prefsRepo.adjustBankBalance(netDelta)
+                }
+                val prevUri = previous.receiptImageUri
+                if (appContext != null && !prevUri.isNullOrBlank() && prevUri != transaction.receiptImageUri) {
+                    if (dao.countTransactionsUsingReceipt(prevUri, transaction.id) == 0) {
+                        ImageStorageHelper.deleteOwnedImage(appContext, prevUri)
+                    }
                 }
             }
         }
@@ -99,7 +178,14 @@ class FinanceRepository(
         if (goal.id == 0L) {
             dao.insertGoal(goal)
         } else {
+            val previous = dao.getGoalById(goal.id)
             dao.updateGoal(goal)
+            val prevUri = previous?.imageUri
+            if (appContext != null && !prevUri.isNullOrBlank() && prevUri != goal.imageUri) {
+                if (dao.countGoalsUsingImage(prevUri, goal.id) == 0) {
+                    ImageStorageHelper.deleteOwnedImage(appContext, prevUri)
+                }
+            }
         }
     }
 
@@ -128,12 +214,65 @@ class FinanceRepository(
     suspend fun deleteGoal(goalId: Long) {
         val existing = dao.getGoalById(goalId)
         dao.deleteGoalById(goalId)
-        if (appContext != null && existing?.imageUri != null) {
-            ImageStorageHelper.deleteOwnedImage(appContext, existing.imageUri)
+        val uri = existing?.imageUri
+        if (appContext != null && !uri.isNullOrBlank()) {
+            if (dao.countGoalsUsingImage(uri, goalId) == 0) {
+                ImageStorageHelper.deleteOwnedImage(appContext, uri)
+            }
         }
     }
 
-    suspend fun addCategory(name: String, iconKey: String, colorHex: Long) {
+    suspend fun migrateUnpersistedImages() {
+        val ctx = appContext ?: return
+        dao.getAllGoalsOnce().forEach { goal ->
+            val rawUri = goal.imageUri ?: return@forEach
+            val persisted = when {
+                rawUri.startsWith("content://") -> ImageStorageHelper.persistPickedImage(
+                    context = ctx,
+                    sourceUri = Uri.parse(rawUri),
+                    subdirectory = ImageStorageHelper.GOAL_IMAGES_DIR
+                )
+                rawUri.startsWith("http://", ignoreCase = true) ||
+                    rawUri.startsWith("https://", ignoreCase = true) -> ImageStorageHelper.persistImageFromUrl(
+                    context = ctx,
+                    urlString = rawUri,
+                    subdirectory = ImageStorageHelper.GOAL_IMAGES_DIR
+                )
+                else -> null
+            }
+            if (!persisted.isNullOrBlank() && persisted != rawUri) {
+                dao.updateGoal(goal.copy(imageUri = persisted))
+            }
+        }
+
+        dao.getAllTransactionsOnce().forEach { tx ->
+            val rawUri = tx.receiptImageUri ?: return@forEach
+            val persisted = when {
+                rawUri.startsWith("content://") -> ImageStorageHelper.persistPickedImage(
+                    context = ctx,
+                    sourceUri = Uri.parse(rawUri),
+                    subdirectory = ImageStorageHelper.RECEIPT_IMAGES_DIR
+                )
+                rawUri.startsWith("http://", ignoreCase = true) ||
+                    rawUri.startsWith("https://", ignoreCase = true) -> ImageStorageHelper.persistImageFromUrl(
+                    context = ctx,
+                    urlString = rawUri,
+                    subdirectory = ImageStorageHelper.RECEIPT_IMAGES_DIR
+                )
+                else -> null
+            }
+            if (!persisted.isNullOrBlank() && persisted != rawUri) {
+                dao.updateTransaction(tx.copy(receiptImageUri = persisted))
+            }
+        }
+    }
+
+    suspend fun addCategory(
+        name: String,
+        iconKey: String,
+        colorHex: Long,
+        budgetBucket: BudgetBucket = BudgetBucket.NEEDS
+    ) {
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return
         dao.insertCategory(
@@ -141,9 +280,14 @@ class FinanceRepository(
                 name = trimmed,
                 iconKey = iconKey,
                 colorHex = colorHex,
-                isDefault = false
+                isDefault = false,
+                budgetBucket = budgetBucket
             )
         )
+    }
+
+    suspend fun updateCategoryBucket(categoryId: Long, bucket: BudgetBucket) {
+        dao.updateCategoryBucket(categoryId, bucket)
     }
 
     suspend fun deleteCategory(categoryId: Long) {
@@ -171,18 +315,20 @@ class FinanceRepository(
         dao.insertGoals(payload.goals)
         prefsRepo.setBankBalance(payload.bankBalance, payload.bankName)
         prefsRepo.setUserProfile(payload.userName, payload.bankName)
+        prefsRepo.setMonthlySalaryBudget(payload.monthlySalaryBudget)
         prefsRepo.markSeeded()
+        migrateUnpersistedImages()
     }
 
     private fun defaultCategories(): List<CategoryEntity> = listOf(
-        CategoryEntity(name = "Food", iconKey = "food", colorHex = 0xFF005048L, isDefault = true),
-        CategoryEntity(name = "Salary", iconKey = "salary", colorHex = 0xFF076D2EL, isDefault = true),
-        CategoryEntity(name = "Transport", iconKey = "transport", colorHex = 0xFF076D2EL, isDefault = true),
-        CategoryEntity(name = "Bills", iconKey = "bills", colorHex = 0xFFB91919L, isDefault = true),
-        CategoryEntity(name = "Shopping", iconKey = "shopping", colorHex = 0xFF016A60L, isDefault = true),
-        CategoryEntity(name = "Health", iconKey = "health", colorHex = 0xFF147434L, isDefault = true),
-        CategoryEntity(name = "Entertainment", iconKey = "entertainment", colorHex = 0xFF3E4947L, isDefault = true),
-        CategoryEntity(name = "Other", iconKey = "other", colorHex = 0xFF6E7977L, isDefault = true)
+        CategoryEntity(name = "Food", iconKey = "food", colorHex = 0xFF005048L, isDefault = true, budgetBucket = BudgetBucket.NEEDS),
+        CategoryEntity(name = "Salary", iconKey = "salary", colorHex = 0xFF076D2EL, isDefault = true, budgetBucket = BudgetBucket.SAVINGS),
+        CategoryEntity(name = "Transport", iconKey = "transport", colorHex = 0xFF076D2EL, isDefault = true, budgetBucket = BudgetBucket.NEEDS),
+        CategoryEntity(name = "Bills", iconKey = "bills", colorHex = 0xFFB91919L, isDefault = true, budgetBucket = BudgetBucket.NEEDS),
+        CategoryEntity(name = "Shopping", iconKey = "shopping", colorHex = 0xFF016A60L, isDefault = true, budgetBucket = BudgetBucket.WANTS),
+        CategoryEntity(name = "Health", iconKey = "health", colorHex = 0xFF147434L, isDefault = true, budgetBucket = BudgetBucket.NEEDS),
+        CategoryEntity(name = "Entertainment", iconKey = "entertainment", colorHex = 0xFF3E4947L, isDefault = true, budgetBucket = BudgetBucket.WANTS),
+        CategoryEntity(name = "Other", iconKey = "other", colorHex = 0xFF6E7977L, isDefault = true, budgetBucket = BudgetBucket.WANTS)
     )
 
     private fun initialSeedTransactions(): List<TransactionEntity> {

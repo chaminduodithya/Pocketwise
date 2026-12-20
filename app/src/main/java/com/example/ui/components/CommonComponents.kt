@@ -647,3 +647,82 @@ fun EditProfileDialog(
         }
     )
 }
+
+@Composable
+fun SetSalaryBudgetDialog(
+    currentSalaryBudget: Double,
+    onDismiss: () -> Unit,
+    onSave: (Double) -> Unit
+) {
+    var salaryText by remember {
+        mutableStateOf(
+            if (currentSalaryBudget > 0.0) String.format(java.util.Locale.US, "%.2f", currentSalaryBudget) else ""
+        )
+    }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text("50 / 30 / 20 Salary Rule", style = MaterialTheme.typography.titleLarge)
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "Set your monthly take-home salary to calculate 50% Needs, 30% Wants, and 20% Savings targets. Or use Auto to follow each month's logged income.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = salaryText,
+                    onValueChange = { raw ->
+                        val cleaned = raw.filter { it.isDigit() || it == '.' }
+                        if (cleaned.count { it == '.' } <= 1) {
+                            salaryText = cleaned
+                            errorMsg = null
+                        }
+                    },
+                    label = { Text("Monthly Salary (LKR)") },
+                    placeholder = { Text("e.g. 85000") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    isError = errorMsg != null,
+                    supportingText = errorMsg?.let { msg -> { Text(msg) } },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("salary_budget_input")
+                )
+                TextButton(
+                    onClick = { onSave(0.0) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("salary_budget_auto_button")
+                ) {
+                    Text("Use Monthly Income Automatically")
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val parsed = salaryText.replace(",", "").trim().toDoubleOrNull()
+                    if (parsed == null || parsed <= 0.0) {
+                        errorMsg = "Enter a salary greater than 0, or choose Auto above."
+                    } else {
+                        onSave(parsed)
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                modifier = Modifier.testTag("save_salary_budget_confirm")
+            ) {
+                Text("Save Salary")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+

@@ -15,6 +15,13 @@ class Converters {
     @TypeConverter
     fun toTransactionType(value: String): TransactionType =
         runCatching { TransactionType.valueOf(value) }.getOrDefault(TransactionType.EXPENSE)
+
+    @TypeConverter
+    fun fromBudgetBucket(value: BudgetBucket): String = value.name
+
+    @TypeConverter
+    fun toBudgetBucket(value: String): BudgetBucket =
+        runCatching { BudgetBucket.valueOf(value) }.getOrDefault(BudgetBucket.NEEDS)
 }
 
 @Dao
@@ -41,6 +48,9 @@ interface FinanceDao {
     @Query("DELETE FROM transactions WHERE id = :id")
     suspend fun deleteTransactionById(id: Long)
 
+    @Query("SELECT COUNT(*) FROM transactions WHERE receiptImageUri = :uri AND id != :excludeTxId")
+    suspend fun countTransactionsUsingReceipt(uri: String, excludeTxId: Long): Int
+
     @Query("DELETE FROM transactions")
     suspend fun clearTransactions()
 
@@ -66,6 +76,9 @@ interface FinanceDao {
     @Query("DELETE FROM savings_goals WHERE id = :id")
     suspend fun deleteGoalById(id: Long)
 
+    @Query("SELECT COUNT(*) FROM savings_goals WHERE imageUri = :uri AND id != :excludeGoalId")
+    suspend fun countGoalsUsingImage(uri: String, excludeGoalId: Long): Int
+
     @Query("DELETE FROM savings_goals")
     suspend fun clearGoals()
 
@@ -82,9 +95,40 @@ interface FinanceDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertCategories(categories: List<CategoryEntity>)
 
+    @Query("UPDATE categories SET budgetBucket = :bucket WHERE id = :id")
+    suspend fun updateCategoryBucket(id: Long, bucket: BudgetBucket)
+
     @Query("DELETE FROM categories WHERE id = :id AND isDefault = 0")
     suspend fun deleteCustomCategoryById(id: Long)
 
     @Query("DELETE FROM categories")
     suspend fun clearCategories()
+
+    // Captured Bank Notifications (Review Queue)
+    @Query("SELECT * FROM captured_transactions ORDER BY timestamp DESC")
+    fun observeCapturedTransactions(): Flow<List<CapturedTransactionEntity>>
+
+    @Query("SELECT * FROM captured_transactions WHERE id = :id LIMIT 1")
+    suspend fun getCapturedById(id: Long): CapturedTransactionEntity?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertCapturedTransaction(item: CapturedTransactionEntity): Long
+
+    @Query("DELETE FROM captured_transactions WHERE id = :id")
+    suspend fun deleteCapturedById(id: Long)
+
+    @Query("DELETE FROM captured_transactions")
+    suspend fun clearCapturedTransactions()
+
+    @Query(
+        "SELECT COUNT(*) FROM transactions " +
+            "WHERE ABS(amount - :amount) < 0.01 AND type = :type " +
+            "AND ABS(timestamp - :timestamp) <= :windowMs"
+    )
+    suspend fun countMatchingRecentTransactions(
+        amount: Double,
+        type: TransactionType,
+        timestamp: Long,
+        windowMs: Long = 120_000L
+    ): Int
 }
