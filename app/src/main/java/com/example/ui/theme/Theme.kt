@@ -1,17 +1,11 @@
 package com.example.ui.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Shapes
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.dp
 
 enum class ThemeMode {
     LIGHT,
@@ -39,94 +33,26 @@ data class SereneExtendedColors(
     val isDark: Boolean
 )
 
-val LocalSereneColors = staticCompositionLocalOf {
-    SereneExtendedColors(
-        income = SecondaryGreen,
-        incomeContainer = SecondaryContainerMint,
-        onIncomeContainer = OnSecondaryContainerGreen,
-        expense = ErrorRed,
-        expenseContainer = ErrorContainerLight,
-        onExpenseContainer = OnErrorContainerRed,
-        primaryFixed = PrimaryFixed,
-        onPrimaryFixed = OnPrimaryFixed,
-        tertiaryFixed = TertiaryFixed,
-        onTertiaryFixed = OnTertiaryFixed,
-        surfaceContainerLowest = SurfaceContainerLowestLight,
-        surfaceContainerLow = SurfaceContainerLowLight,
-        surfaceContainer = SurfaceContainerLight,
-        surfaceContainerHigh = SurfaceContainerHighLight,
-        surfaceContainerHighest = SurfaceContainerHighestLight,
-        isDark = false
-    )
-}
-
-private val LightColorScheme = lightColorScheme(
-    primary = PrimaryTeal,
-    onPrimary = OnPrimaryWhite,
-    primaryContainer = PrimaryContainerTeal,
-    onPrimaryContainer = OnPrimaryContainerMint,
-    secondary = SecondaryGreen,
-    onSecondary = OnPrimaryWhite,
-    secondaryContainer = SecondaryContainerMint,
-    onSecondaryContainer = OnSecondaryContainerGreen,
-    tertiary = TertiaryCrimson,
-    onTertiary = OnPrimaryWhite,
-    tertiaryContainer = TertiaryContainerRed,
-    onTertiaryContainer = Color(0xFFFFCBC5),
-    background = SurfaceLight,
-    onBackground = OnSurfaceLight,
-    surface = SurfaceLight,
-    onSurface = OnSurfaceLight,
-    surfaceVariant = SurfaceContainerHighestLight,
-    onSurfaceVariant = OnSurfaceVariantLight,
-    outline = OutlineLight,
-    outlineVariant = OutlineVariantLight,
-    error = ErrorRed,
-    onError = OnPrimaryWhite,
-    errorContainer = ErrorContainerLight,
-    onErrorContainer = OnErrorContainerRed,
-    inverseSurface = InverseSurfaceLight,
-    inverseOnSurface = InverseOnSurfaceLight,
-    inversePrimary = PrimaryFixedDim
+private fun PocketColors.toExtendedColors(): SereneExtendedColors = SereneExtendedColors(
+    income = positive,
+    incomeContainer = positiveSoft,
+    onIncomeContainer = positive,
+    expense = negative,
+    expenseContainer = negativeSoft,
+    onExpenseContainer = negative,
+    primaryFixed = primarySoft,
+    onPrimaryFixed = primary,
+    tertiaryFixed = negativeSoft,
+    onTertiaryFixed = negative,
+    surfaceContainerLowest = surface,
+    surfaceContainerLow = surface,
+    surfaceContainer = surfaceMuted,
+    surfaceContainerHigh = surfaceMuted,
+    surfaceContainerHighest = divider,
+    isDark = isDark
 )
 
-private val DarkColorScheme = darkColorScheme(
-    primary = PrimaryDark,
-    onPrimary = OnPrimaryDark,
-    primaryContainer = PrimaryContainerDark,
-    onPrimaryContainer = OnPrimaryContainerDark,
-    secondary = SecondaryDark,
-    onSecondary = OnSecondaryDark,
-    secondaryContainer = SecondaryContainerDark,
-    onSecondaryContainer = OnSecondaryContainerDark,
-    tertiary = TertiaryDark,
-    onTertiary = OnTertiaryDark,
-    tertiaryContainer = TertiaryContainerDark,
-    onTertiaryContainer = OnTertiaryContainerDark,
-    background = SurfaceDark,
-    onBackground = OnSurfaceDark,
-    surface = SurfaceDark,
-    onSurface = OnSurfaceDark,
-    surfaceVariant = SurfaceContainerHighestDark,
-    onSurfaceVariant = OnSurfaceVariantDark,
-    outline = OutlineDark,
-    outlineVariant = OutlineVariantDark,
-    error = ErrorDark,
-    onError = Color(0xFF690005),
-    errorContainer = ErrorContainerDark,
-    onErrorContainer = OnErrorContainerDark,
-    inverseSurface = OnSurfaceDark,
-    inverseOnSurface = SurfaceDark,
-    inversePrimary = PrimaryTeal
-)
-
-val SereneShapes = Shapes(
-    extraSmall = RoundedCornerShape(4.dp),
-    small = RoundedCornerShape(8.dp),
-    medium = RoundedCornerShape(12.dp),
-    large = RoundedCornerShape(16.dp),
-    extraLarge = RoundedCornerShape(24.dp)
-)
+val LocalSereneColors = staticCompositionLocalOf { LightPocketColors.toExtendedColors() }
 
 @Composable
 fun FinanceTrackerTheme(
@@ -139,55 +65,12 @@ fun FinanceTrackerTheme(
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
     }
 
-    val colorScheme = if (useDarkTheme) DarkColorScheme else LightColorScheme
+    val pocketColors = if (useDarkTheme) DarkPocketColors else LightPocketColors
 
-    val extendedColors = if (useDarkTheme) {
-        SereneExtendedColors(
-            income = SecondaryDark,
-            incomeContainer = SecondaryContainerDark,
-            onIncomeContainer = OnSecondaryContainerDark,
-            expense = ErrorDark,
-            expenseContainer = ErrorContainerDark,
-            onExpenseContainer = OnErrorContainerDark,
-            primaryFixed = PrimaryContainerDark,
-            onPrimaryFixed = OnPrimaryContainerDark,
-            tertiaryFixed = TertiaryContainerDark,
-            onTertiaryFixed = OnTertiaryContainerDark,
-            surfaceContainerLowest = SurfaceContainerLowestDark,
-            surfaceContainerLow = SurfaceContainerLowDark,
-            surfaceContainer = SurfaceContainerDark,
-            surfaceContainerHigh = SurfaceContainerHighDark,
-            surfaceContainerHighest = SurfaceContainerHighestDark,
-            isDark = true
-        )
-    } else {
-        SereneExtendedColors(
-            income = SecondaryGreen,
-            incomeContainer = SecondaryContainerMint,
-            onIncomeContainer = OnSecondaryContainerGreen,
-            expense = ErrorRed,
-            expenseContainer = ErrorContainerLight,
-            onExpenseContainer = OnErrorContainerRed,
-            primaryFixed = PrimaryFixed,
-            onPrimaryFixed = OnPrimaryFixed,
-            tertiaryFixed = TertiaryFixed,
-            onTertiaryFixed = OnTertiaryFixed,
-            surfaceContainerLowest = SurfaceContainerLowestLight,
-            surfaceContainerLow = SurfaceContainerLowLight,
-            surfaceContainer = SurfaceContainerLight,
-            surfaceContainerHigh = SurfaceContainerHighLight,
-            surfaceContainerHighest = SurfaceContainerHighestLight,
-            isDark = false
-        )
-    }
-
-    CompositionLocalProvider(LocalSereneColors provides extendedColors) {
-        MaterialTheme(
-            colorScheme = colorScheme,
-            typography = SereneTypography,
-            shapes = SereneShapes,
-            content = content
-        )
+    PocketwiseTheme(darkTheme = useDarkTheme) {
+        CompositionLocalProvider(LocalSereneColors provides pocketColors.toExtendedColors()) {
+            content()
+        }
     }
 }
 

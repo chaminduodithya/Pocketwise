@@ -72,13 +72,22 @@ object LkrFormatter {
         val prefix = if (isIncome) "+ LKR " else "– LKR "
         return prefix + fullFormat.format(kotlin.math.abs(amount))
     }
+
+    /** Muse-style compact sign without extra space: "+LKR 40,000.00" or "−LKR 4,205.00" */
+    fun formatMuseSigned(amount: Double, isIncome: Boolean): String {
+        val prefix = if (isIncome) "+LKR " else "−LKR "
+        return prefix + fullFormat.format(kotlin.math.abs(amount))
+    }
 }
 
 object DateFormatters {
     private val monthYearFmt = SimpleDateFormat("MMMM yyyy", Locale.US)
+    private val monthOnlyFmt = SimpleDateFormat("MMMM", Locale.US)
     private val shortMonthYearFmt = SimpleDateFormat("MMM yyyy", Locale.US)
     private val shortMonthFmt = SimpleDateFormat("MMM", Locale.US)
     private val dayMonthFmt = SimpleDateFormat("dd MMM", Locale.US)
+    private val museDayMonthFmt = SimpleDateFormat("d MMMM", Locale.US)
+    private val museDayHeaderFmt = SimpleDateFormat("EEEE, d MMMM", Locale.US)
     private val fullDateFmt = SimpleDateFormat("dd MMM yyyy", Locale.US)
     private val longDateFmt = SimpleDateFormat("dd MMMM yyyy", Locale.US)
     private val timeFmt = SimpleDateFormat("hh:mm a", Locale.US)
@@ -90,6 +99,19 @@ object DateFormatters {
             set(Calendar.DAY_OF_MONTH, 1)
         }
         return monthYearFmt.format(cal.time)
+    }
+
+    fun formatMonthOnly(year: Int, monthZeroBased: Int): String {
+        val cal = Calendar.getInstance().apply {
+            set(Calendar.YEAR, year)
+            set(Calendar.MONTH, monthZeroBased)
+            set(Calendar.DAY_OF_MONTH, 1)
+        }
+        return monthOnlyFmt.format(cal.time)
+    }
+
+    fun formatCurrentMonthName(): String {
+        return monthOnlyFmt.format(Date())
     }
 
     fun formatShortMonthYear(year: Int, monthZeroBased: Int): String {
@@ -120,6 +142,16 @@ object DateFormatters {
         }
     }
 
+    /** Muse-style plain day header: "Sunday, 20 December" */
+    fun formatMuseDayGroupHeader(timestamp: Long): String {
+        return museDayHeaderFmt.format(Date(timestamp))
+    }
+
+    /** Muse-style plain date: "20 December" */
+    fun formatMuseDay(timestamp: Long): String {
+        return museDayMonthFmt.format(Date(timestamp))
+    }
+
     fun formatShortDay(timestamp: Long): String {
         val now = Calendar.getInstance()
         val target = Calendar.getInstance().apply { timeInMillis = timestamp }
@@ -142,7 +174,7 @@ object DateFormatters {
     fun formatUpdatedTimestamp(timestamp: Long): String {
         val now = Calendar.getInstance()
         val target = Calendar.getInstance().apply { timeInMillis = timestamp }
-        val dayLabel = if (isSameDay(now, target)) "today" else dayMonthFmt.format(Date(timestamp))
+        val dayLabel = if (isSameDay(now, target)) "today" else museDayMonthFmt.format(Date(timestamp))
         return "Updated $dayLabel, ${timeFmt.format(Date(timestamp))}"
     }
 
@@ -196,14 +228,14 @@ object CategoryIcons {
     )
 
     val availableColorChoices: List<Long> = listOf(
-        0xFF005048L,
-        0xFFB91919L,
-        0xFF076D2EL,
-        0xFF84D5C8L,
-        0xFF3E4947L,
-        0xFF016A60L,
-        0xFF6E7977L,
-        0xFF920009L
+        0xFFC2591AL, // Food terracotta
+        0xFF0057D9L, // Primary blue
+        0xFF6447D4L, // Bills violet
+        0xFFBA3774L, // Shopping rose
+        0xFF2E64B8L, // Entertainment steel blue
+        0xFF1E7A46L, // Health / positive green
+        0xFF5F6368L, // Neutral muted gray
+        0xFFC53030L  // Negative red
     )
 
     fun colorForCategory(name: String, customColorHex: Long? = null): Color {
@@ -211,14 +243,14 @@ object CategoryIcons {
             return Color(customColorHex)
         }
         return when (name.lowercase(Locale.US)) {
-            "food", "food & groceries", "food & dining" -> Color(0xFF005048)
-            "bills", "bills & utilities" -> Color(0xFFB91919)
-            "transport" -> Color(0xFF076D2E)
-            "shopping" -> Color(0xFF016A60)
-            "entertainment" -> Color(0xFF3E4947)
-            "health" -> Color(0xFF147434)
-            "salary" -> Color(0xFF076D2E)
-            else -> Color(0xFF6E7977)
+            "food", "food & groceries", "food & dining" -> com.example.ui.theme.CategoryTints.Food.second
+            "bills", "bills & utilities", "bills & reloads" -> com.example.ui.theme.CategoryTints.Bills.second
+            "transport" -> com.example.ui.theme.CategoryTints.Transport.second
+            "shopping" -> com.example.ui.theme.CategoryTints.Shopping.second
+            "entertainment" -> com.example.ui.theme.CategoryTints.Entertainment.second
+            "health" -> com.example.ui.theme.CategoryTints.Health.second
+            "salary" -> com.example.ui.theme.CategoryTints.Salary.second
+            else -> com.example.ui.theme.CategoryTints.Other.second
         }
     }
 }

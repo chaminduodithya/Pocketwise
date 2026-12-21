@@ -1,16 +1,16 @@
 package com.example.ui.navigation
 
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -23,8 +23,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
@@ -36,10 +38,8 @@ import androidx.navigation.navArgument
 import com.example.data.local.TransactionType
 import com.example.ui.components.EditProfileDialog
 import com.example.ui.components.FinanceBottomBar
-import com.example.ui.components.FinanceFab
 import com.example.ui.components.FinanceStackTopBar
 import com.example.ui.components.FinanceTabTopBar
-import com.example.ui.components.FinanceTransactionSpeedDialFab
 import com.example.ui.components.SetBalanceDialog
 import com.example.ui.components.SetSalaryBudgetDialog
 import com.example.ui.screens.ActivityScreen
@@ -51,8 +51,11 @@ import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.InsightsScreen
 import com.example.ui.screens.ManageCategoriesScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.theme.AddExpenseBar
 import com.example.ui.theme.FinanceTrackerTheme
+import com.example.ui.theme.PocketTheme
 import com.example.ui.viewmodel.FinanceViewModel
+import com.example.util.DateFormatters
 import kotlinx.coroutines.launch
 
 object Routes {
@@ -68,7 +71,11 @@ object Routes {
 }
 
 @Composable
-fun FinanceTrackerApp(viewModel: FinanceViewModel) {
+fun FinanceTrackerApp(
+    viewModel: FinanceViewModel,
+    openAddExpenseTrigger: Int = 0,
+    onAddExpenseTriggerHandled: () -> Unit = {}
+) {
     val userPrefs by viewModel.userPrefs.collectAsStateWithLifecycle()
     val homeState by viewModel.homeUiState.collectAsStateWithLifecycle()
     val transactions by viewModel.allTransactions.collectAsStateWithLifecycle()
@@ -82,24 +89,24 @@ fun FinanceTrackerApp(viewModel: FinanceViewModel) {
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route ?: Routes.HOME
 
+    LaunchedEffect(openAddExpenseTrigger) {
+        if (openAddExpenseTrigger > 0) {
+            navController.navigate("${Routes.ADD_TRANSACTION}?txId=-1&defaultType=EXPENSE") {
+                launchSingleTop = true
+            }
+            onAddExpenseTriggerHandled()
+        }
+    }
+
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
     var showSetBalanceDialog by remember { mutableStateOf(false) }
     var showSalaryBudgetDialog by remember { mutableStateOf(false) }
     var showProfileDialog by remember { mutableStateOf(false) }
-    var fabExpanded by remember { mutableStateOf(false) }
 
-    val tabRoutes = setOf(Routes.HOME, Routes.ACTIVITY, Routes.GOALS, Routes.INSIGHTS)
+    val tabRoutes = setOf(Routes.HOME, Routes.ACTIVITY, Routes.GOALS, Routes.INSIGHTS, Routes.SETTINGS)
     val isTabRoute = currentRoute in tabRoutes
-
-    LaunchedEffect(currentRoute) {
-        fabExpanded = false
-    }
-
-    BackHandler(enabled = fabExpanded) {
-        fabExpanded = false
-    }
 
     fun showToast(message: String) {
         scope.launch {
@@ -119,110 +126,97 @@ fun FinanceTrackerApp(viewModel: FinanceViewModel) {
     }
 
     FinanceTrackerTheme(themeMode = userPrefs.themeMode) {
+        val colors = PocketTheme.colors
+        val currentMonthName = remember { DateFormatters.formatCurrentMonthName() }
+
         Scaffold(
+            containerColor = colors.bg,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             topBar = {
                 when {
                     isTabRoute -> {
-                        val subtitle = when (currentRoute) {
-                            Routes.HOME -> "Home"
-                            Routes.ACTIVITY -> "Activity"
-                            Routes.GOALS -> "Goals"
-                            Routes.INSIGHTS -> "Insights"
-                            else -> "Home"
+                        val (title, subtitle) = when (currentRoute) {
+                            Routes.HOME -> currentMonthName to "everything about your money this month"
+                            Routes.ACTIVITY -> "Activity" to "every transaction, searchable and grouped"
+                            Routes.GOALS -> "Goals" to "things you are saving up for"
+                            Routes.INSIGHTS -> "Insights" to "monthly trends and 50/30/20 split"
+                            Routes.SETTINGS -> "Settings" to "preferences, alerts and local backup"
+                            else -> currentMonthName to "everything about your money this month"
                         }
                         FinanceTabTopBar(
+                            title = title,
                             subtitle = subtitle,
                             userName = userPrefs.userName,
-                            onSettingsClick = { navController.navigate(Routes.SETTINGS) },
+                            showProfileAvatar = currentRoute == Routes.HOME,
                             onProfileClick = { showProfileDialog = true }
                         )
                     }
                     currentRoute.startsWith(Routes.ADD_TRANSACTION) -> {
                         val txId = navBackStackEntry?.arguments?.getLong("txId") ?: -1L
-                        val typeArg = navBackStackEntry?.arguments?.getString("defaultType") ?: TransactionType.EXPENSE.name
                         val existingTx = transactions.firstOrNull { it.id == txId }
-                        val activeType = existingTx?.type ?: runCatching {
-                            TransactionType.valueOf(typeArg)
-                        }.getOrDefault(TransactionType.EXPENSE)
-                        val barTitle = when {
-                            existingTx != null && activeType == TransactionType.INCOME -> "Edit Income"
-                            existingTx != null -> "Edit Expense"
-                            activeType == TransactionType.INCOME -> "Add Income"
-                            else -> "Add Expense"
-                        }
+                        val barTitle = if (existingTx != null) "Edit entry" else "Add entry"
                         FinanceStackTopBar(
                             title = barTitle,
-                            userName = userPrefs.userName,
-                            onBackClick = { navController.popBackStack() },
-                            onProfileClick = { showProfileDialog = true }
+                            onBackClick = { navController.popBackStack() }
                         )
                     }
                     currentRoute.startsWith(Routes.CREATE_GOAL) -> {
                         val goalId = navBackStackEntry?.arguments?.getLong("goalId") ?: -1L
                         FinanceStackTopBar(
-                            title = if (goalId > 0) "Edit Goal" else "Create Goal",
-                            userName = userPrefs.userName,
-                            onBackClick = { navController.popBackStack() },
-                            onProfileClick = { showProfileDialog = true }
-                        )
-                    }
-                    currentRoute == Routes.SETTINGS -> {
-                        FinanceStackTopBar(
-                            title = "Settings",
-                            userName = userPrefs.userName,
-                            onBackClick = { navController.popBackStack() },
-                            onProfileClick = { showProfileDialog = true }
+                            title = if (goalId > 0) "Edit goal" else "New goal",
+                            onBackClick = { navController.popBackStack() }
                         )
                     }
                     currentRoute == Routes.AUTO_CAPTURE -> {
                         FinanceStackTopBar(
-                            title = "Bank Auto-Capture",
-                            userName = userPrefs.userName,
-                            onBackClick = { navController.popBackStack() },
-                            onProfileClick = { showProfileDialog = true }
+                            title = "Auto-capture",
+                            subtitle = "on-device bank alert reader",
+                            onBackClick = { navController.popBackStack() }
                         )
                     }
                     currentRoute == Routes.MANAGE_CATEGORIES -> {
                         FinanceStackTopBar(
-                            title = "Manage Categories",
-                            userName = userPrefs.userName,
-                            onBackClick = { navController.popBackStack() },
-                            onProfileClick = { showProfileDialog = true }
+                            title = "Categories",
+                            subtitle = "assign each to needs, wants or savings",
+                            onBackClick = { navController.popBackStack() }
                         )
                     }
                 }
             },
             bottomBar = {
                 if (isTabRoute) {
-                    FinanceBottomBar(
-                        currentRoute = currentRoute,
-                        onNavigate = { route -> navigateToTab(route) }
-                    )
-                }
-            },
-            floatingActionButton = {
-                if (isTabRoute) {
-                    if (currentRoute == Routes.GOALS) {
-                        FinanceFab(
-                            contentDescription = "Create goal",
-                            onClick = {
-                                navController.navigate("${Routes.CREATE_GOAL}?goalId=-1")
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        if (currentRoute != Routes.SETTINGS) {
+                            Box(
+                                modifier = Modifier
+                                    .widthIn(max = 600.dp)
+                                    .padding(horizontal = 20.dp, vertical = 10.dp)
+                            ) {
+                                if (currentRoute == Routes.GOALS) {
+                                    AddExpenseBar(
+                                        placeholder = "Add a savings goal…",
+                                        actionContentDescription = "Create goal",
+                                        onClick = {
+                                            navController.navigate("${Routes.CREATE_GOAL}?goalId=-1")
+                                        },
+                                        modifier = Modifier.testTag("main_fab")
+                                    )
+                                } else {
+                                    AddExpenseBar(
+                                        placeholder = "Add an expense…",
+                                        actionContentDescription = "Add transaction",
+                                        onClick = {
+                                            navController.navigate("${Routes.ADD_TRANSACTION}?txId=-1&defaultType=EXPENSE")
+                                        },
+                                        modifier = Modifier.testTag("main_fab")
+                                    )
+                                }
                             }
-                        )
-                    } else {
-                        FinanceTransactionSpeedDialFab(
-                            expanded = fabExpanded,
-                            onToggle = { fabExpanded = !fabExpanded },
-                            onAddIncome = {
-                                fabExpanded = false
-                                navController.navigate("${Routes.ADD_TRANSACTION}?txId=-1&defaultType=INCOME")
-                            },
-                            onAddExpense = {
-                                fabExpanded = false
-                                navController.navigate("${Routes.ADD_TRANSACTION}?txId=-1&defaultType=EXPENSE")
-                            }
+                        }
+                        FinanceBottomBar(
+                            currentRoute = currentRoute,
+                            onNavigate = { route -> navigateToTab(route) }
                         )
                     }
                 }
@@ -235,7 +229,17 @@ fun FinanceTrackerApp(viewModel: FinanceViewModel) {
             ) {
                 NavHost(
                     navController = navController,
-                    startDestination = Routes.HOME
+                    startDestination = Routes.HOME,
+                    enterTransition = {
+                        fadeIn(animationSpec = tween(240)) +
+                            slideInHorizontally(animationSpec = tween(240)) { it / 24 }
+                    },
+                    exitTransition = { fadeOut(animationSpec = tween(180)) },
+                    popEnterTransition = { fadeIn(animationSpec = tween(220)) },
+                    popExitTransition = {
+                        fadeOut(animationSpec = tween(180)) +
+                            slideOutHorizontally(animationSpec = tween(180)) { it / 24 }
+                    }
                 ) {
                     composable(Routes.HOME) {
                         HomeScreen(
@@ -478,22 +482,6 @@ fun FinanceTrackerApp(viewModel: FinanceViewModel) {
                             }
                         )
                     }
-                }
-
-                AnimatedVisibility(
-                    visible = fabExpanded && isTabRoute && currentRoute != Routes.GOALS,
-                    enter = fadeIn(),
-                    exit = fadeOut()
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color.Black.copy(alpha = 0.28f))
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null
-                            ) { fabExpanded = false }
-                    )
                 }
             }
         }

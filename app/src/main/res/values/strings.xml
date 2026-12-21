@@ -1,4 +1,5 @@
 <resources>
     <string name="app_name">Pocketwise</string>
     <string name="notification_listener_label">Pocketwise Bank Alert Capture</string>
+    <string name="widget_description">See your left-to-spend budget, balance, and quickly add an expense.</string>
 </resources>

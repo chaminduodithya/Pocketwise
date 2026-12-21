@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -27,12 +28,11 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -49,9 +49,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import com.example.data.local.BudgetBucket
 import com.example.data.local.CategoryEntity
-import com.example.ui.theme.SereneTheme
+import com.example.ui.components.PocketInputField
+import com.example.ui.theme.CategoryTints
+import com.example.ui.theme.PocketCard
+import com.example.ui.theme.PocketInsetDivider
+import com.example.ui.theme.PocketTheme
+import com.example.ui.theme.PrimaryPillButton
 import com.example.util.CategoryIcons
 
 @Composable
@@ -62,11 +69,14 @@ fun ManageCategoriesScreen(
     onDeleteCategory: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = PocketTheme.colors
     var showAddDialog by remember { mutableStateOf(false) }
     var bucketEditCategory by remember { mutableStateOf<CategoryEntity?>(null) }
 
     Box(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .background(colors.bg),
         contentAlignment = Alignment.TopCenter
     ) {
         LazyColumn(
@@ -74,129 +84,136 @@ fun ManageCategoriesScreen(
                 .widthIn(max = 600.dp)
                 .fillMaxSize()
                 .navigationBarsPadding(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             item {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = SereneTheme.colors.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+                PocketCard {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Transaction Categories",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.onSurface
+                                text = "${categories.size} categories",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = colors.ink
                             )
                             Text(
-                                text = "Built-in categories stay protected; custom ones can be removed anytime.",
+                                text = "Tap any bucket pill to change its 50/30/20 group.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = colors.muted
                             )
                         }
-                        Spacer(modifier = Modifier.width(10.dp))
+                        Spacer(modifier = Modifier.width(12.dp))
                         Button(
                             onClick = { showAddDialog = true },
                             shape = CircleShape,
-                            modifier = Modifier.testTag("add_category_button")
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = colors.primary,
+                                contentColor = colors.onPrimary
+                            ),
+                            elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("add_category_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Add,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
+                            Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Add")
+                            Text("Add", style = MaterialTheme.typography.labelLarge)
                         }
                     }
                 }
             }
 
-            items(categories, key = { it.id }) { cat ->
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = SereneTheme.colors.surfaceContainerLowest,
-                    shadowElevation = 1.dp,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+            item {
+                PocketCard(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)) {
+                    categories.forEachIndexed { idx, cat ->
+                        val tint = CategoryTints.forCategory(cat.name, colors.isDark)
+                        val (bucketBg, bucketFg) = museBucketChipColors(cat.budgetBucket)
+
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier
-                                .weight(1f)
-                                .padding(end = 8.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(42.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(cat.colorHex).copy(alpha = 0.14f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = CategoryIcons.iconFor(cat.iconKey),
-                                    contentDescription = null,
-                                    tint = Color(cat.colorHex),
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                            Column {
-                                Text(
-                                    text = cat.name,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = if (cat.isDefault) "Built-in category" else "Custom category",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-
-                        Row(
+                                .fillMaxWidth()
+                                .heightIn(min = 64.dp)
+                                .padding(vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            val (bucketBg, bucketFg) = bucketChipColors(cat.budgetBucket)
-                            Surface(
-                                onClick = { bucketEditCategory = cat },
-                                shape = CircleShape,
-                                color = bucketBg,
-                                modifier = Modifier.testTag("category_bucket_chip_${cat.name}")
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp)
                             ) {
-                                Text(
-                                    text = "${cat.budgetBucket.shortLabel} ${cat.budgetBucket.targetPercent}%",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = bucketFg,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                )
-                            }
-
-                            if (!cat.isDefault) {
-                                IconButton(onClick = { onDeleteCategory(cat.id) }) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(tint.first),
+                                    contentAlignment = Alignment.Center
+                                ) {
                                     Icon(
-                                        imageVector = Icons.Outlined.Delete,
-                                        contentDescription = "Delete category",
-                                        tint = MaterialTheme.colorScheme.error
+                                        imageVector = CategoryIcons.iconFor(cat.iconKey),
+                                        contentDescription = null,
+                                        tint = tint.second,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                                Column {
+                                    Text(
+                                        text = cat.name,
+                                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                                        color = colors.ink
+                                    )
+                                    Text(
+                                        text = if (cat.isDefault) "Built-in" else "Custom",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.muted
                                     )
                                 }
                             }
+
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Surface(
+                                    onClick = { bucketEditCategory = cat },
+                                    shape = CircleShape,
+                                    color = bucketBg,
+                                    modifier = Modifier
+                                        .heightIn(min = 40.dp)
+                                        .testTag("category_bucket_chip_${cat.name}")
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(
+                                            text = "${cat.budgetBucket.shortLabel} ${cat.budgetBucket.targetPercent}%",
+                                            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp),
+                                            color = bucketFg
+                                        )
+                                    }
+                                }
+
+                                if (!cat.isDefault) {
+                                    IconButton(
+                                        onClick = { onDeleteCategory(cat.id) },
+                                        modifier = Modifier.size(48.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Delete,
+                                            contentDescription = "Delete category",
+                                            tint = colors.negative,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (idx < categories.lastIndex) {
+                            PocketInsetDivider(startIndent = 56.dp)
                         }
                     }
                 }
@@ -210,161 +227,179 @@ fun ManageCategoriesScreen(
         var selectedColorHex by remember { mutableLongStateOf(CategoryIcons.availableColorChoices.first()) }
         var selectedBucket by remember { mutableStateOf(BudgetBucket.NEEDS) }
 
-        AlertDialog(
-            onDismissRequest = { showAddDialog = false },
-            title = { Text("New Category") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedTextField(
-                        value = name,
-                        onValueChange = { name = it },
-                        label = { Text("Category Name") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("new_category_name_input")
+        Dialog(onDismissRequest = { showAddDialog = false }) {
+            Surface(
+                shape = RoundedCornerShape(26.dp),
+                color = colors.surface,
+                shadowElevation = 8.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(22.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Text(
+                        text = "New category",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = colors.ink
                     )
 
-                    Text(
-                        text = "50/30/20 Rule Bucket",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    PocketInputField(
+                        label = "Name",
+                        value = name,
+                        onValueChange = { name = it },
+                        placeholder = "e.g. Subscriptions",
+                        inputTestTag = "new_category_name_input"
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        BudgetBucket.entries.forEach { bucket ->
-                            val isSelected = selectedBucket == bucket
-                            val (bg, fg) = if (isSelected) {
-                                bucketChipColors(bucket)
-                            } else {
-                                SereneTheme.colors.surfaceContainer to MaterialTheme.colorScheme.onSurfaceVariant
+
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("50/30/20 bucket", style = MaterialTheme.typography.bodySmall, color = colors.muted)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            BudgetBucket.entries.forEach { bucket ->
+                                val isSelected = selectedBucket == bucket
+                                val (bg, fg) = if (isSelected) {
+                                    museBucketChipColors(bucket)
+                                } else {
+                                    colors.surfaceMuted to colors.muted
+                                }
+                                Surface(
+                                    onClick = { selectedBucket = bucket },
+                                    shape = CircleShape,
+                                    color = bg,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = "${bucket.shortLabel}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = fg
+                                        )
+                                    }
+                                }
                             }
-                            Surface(
-                                onClick = { selectedBucket = bucket },
-                                shape = CircleShape,
-                                color = bg,
-                                modifier = Modifier.weight(1f)
-                            ) {
+                        }
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Icon", style = MaterialTheme.typography.bodySmall, color = colors.muted)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(CategoryIcons.availableIconChoices) { (key, _) ->
+                                val selected = selectedIconKey == key
                                 Box(
-                                    modifier = Modifier.padding(vertical = 8.dp),
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(if (selected) colors.ink else colors.surfaceMuted)
+                                        .clickable { selectedIconKey = key },
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Text(
-                                        text = "${bucket.shortLabel} ${bucket.targetPercent}%",
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                                        ),
-                                        color = fg
+                                    Icon(
+                                        imageVector = CategoryIcons.iconFor(key),
+                                        contentDescription = key,
+                                        tint = if (selected) colors.bg else colors.muted,
+                                        modifier = Modifier.size(22.dp)
                                     )
                                 }
                             }
                         }
                     }
 
-                    Text(
-                        text = "Icon",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(CategoryIcons.availableIconChoices) { (key, _) ->
-                            val selected = selectedIconKey == key
-                            Box(
-                                modifier = Modifier
-                                    .size(42.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (selected) MaterialTheme.colorScheme.primaryContainer else SereneTheme.colors.surfaceContainer
-                                    )
-                                    .clickable { selectedIconKey = key },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = CategoryIcons.iconFor(key),
-                                    contentDescription = key,
-                                    tint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Tint", style = MaterialTheme.typography.bodySmall, color = colors.muted)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(CategoryIcons.availableColorChoices) { hex ->
+                                val selected = selectedColorHex == hex
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(hex))
+                                        .then(
+                                            if (selected) {
+                                                Modifier.border(3.dp, colors.ink, CircleShape)
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
+                                        .clickable { selectedColorHex = hex }
                                 )
                             }
                         }
                     }
 
-                    Text(
-                        text = "Accent Color",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    PrimaryPillButton(
+                        text = "Create category",
+                        onClick = {
+                            if (name.isNotBlank()) {
+                                onAddCategory(name.trim(), selectedIconKey, selectedColorHex, selectedBucket)
+                                showAddDialog = false
+                            }
+                        },
+                        modifier = Modifier.testTag("save_new_category_button")
                     )
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(CategoryIcons.availableColorChoices) { hex ->
-                            val selected = selectedColorHex == hex
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(hex))
-                                    .then(
-                                        if (selected) {
-                                            Modifier.border(3.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
-                                        } else {
-                                            Modifier
-                                        }
-                                    )
-                                    .clickable { selectedColorHex = hex }
-                            )
-                        }
+
+                    TextButton(
+                        onClick = { showAddDialog = false },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Text("Cancel", color = colors.muted, style = MaterialTheme.typography.labelLarge)
                     }
                 }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        if (name.isNotBlank()) {
-                            onAddCategory(name.trim(), selectedIconKey, selectedColorHex, selectedBucket)
-                            showAddDialog = false
-                        }
-                    },
-                    modifier = Modifier.testTag("save_new_category_button")
-                ) {
-                    Text("Create")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAddDialog = false }) {
-                    Text("Cancel")
-                }
             }
-        )
+        }
     }
 
     if (bucketEditCategory != null) {
         val targetCat = bucketEditCategory!!
-        AlertDialog(
-            onDismissRequest = { bucketEditCategory = null },
-            title = { Text("50/30/20 Bucket for ${targetCat.name}") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Dialog(onDismissRequest = { bucketEditCategory = null }) {
+            Surface(
+                shape = RoundedCornerShape(26.dp),
+                color = colors.surface,
+                shadowElevation = 8.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(22.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = targetCat.name,
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = colors.ink
+                    )
+                    Text(
+                        text = "Choose its 50/30/20 rule group.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.muted
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
                     BudgetBucket.entries.forEach { bucket ->
                         val isSelected = targetCat.budgetBucket == bucket
                         val (bg, fg) = if (isSelected) {
-                            bucketChipColors(bucket)
+                            museBucketChipColors(bucket)
                         } else {
-                            SereneTheme.colors.surfaceContainerLow to MaterialTheme.colorScheme.onSurface
+                            colors.surfaceMuted to colors.ink
                         }
                         Surface(
                             onClick = {
                                 onUpdateCategoryBucket(targetCat.id, bucket)
                                 bucketEditCategory = null
                             },
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(16.dp),
                             color = bg,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(12.dp),
+                                    .padding(14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
@@ -377,34 +412,38 @@ fun ManageCategoriesScreen(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = "${bucket.shortLabel} (${bucket.targetPercent}%)",
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
                                         color = fg
                                     )
                                     Text(
                                         text = bucket.description,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = fg.copy(alpha = 0.8f)
+                                        color = fg.copy(alpha = 0.85f)
                                     )
                                 }
                             }
                         }
                     }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { bucketEditCategory = null }) {
-                    Text("Close")
+                    TextButton(
+                        onClick = { bucketEditCategory = null },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Text("Close", color = colors.muted, style = MaterialTheme.typography.labelLarge)
+                    }
                 }
             }
-        )
+        }
     }
 }
 
 @Composable
-private fun bucketChipColors(bucket: BudgetBucket): Pair<Color, Color> {
+private fun museBucketChipColors(bucket: BudgetBucket): Pair<Color, Color> {
+    val colors = PocketTheme.colors
     return when (bucket) {
-        BudgetBucket.NEEDS -> SereneTheme.colors.primaryFixed to SereneTheme.colors.onPrimaryFixed
-        BudgetBucket.WANTS -> SereneTheme.colors.tertiaryFixed to SereneTheme.colors.onTertiaryFixed
-        BudgetBucket.SAVINGS -> SereneTheme.colors.incomeContainer to SereneTheme.colors.onIncomeContainer
+        BudgetBucket.NEEDS -> colors.primarySoft to colors.primary
+        BudgetBucket.WANTS -> CategoryTints.forCategory("Food", colors.isDark)
+        BudgetBucket.SAVINGS -> colors.positiveSoft to colors.positive
     }
 }

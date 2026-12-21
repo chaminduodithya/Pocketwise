@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -33,25 +34,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalance
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
-import androidx.compose.material.icons.outlined.ArrowDownward
-import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.CalendarToday
-import androidx.compose.material.icons.outlined.Cancel
-import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CreditCard
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Receipt
-import androidx.compose.material.icons.outlined.Save
-import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material.icons.outlined.Storefront
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -75,6 +65,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -84,13 +75,19 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.example.data.local.CapturedTransactionEntity
 import com.example.data.local.CategoryEntity
 import com.example.data.local.TransactionEntity
 import com.example.data.local.TransactionType
-import com.example.ui.theme.SereneTheme
+import com.example.ui.components.PocketInputField
+import com.example.ui.theme.CategoryTints
+import com.example.ui.theme.PocketCard
+import com.example.ui.theme.PocketInsetDivider
+import com.example.ui.theme.PocketTheme
+import com.example.ui.theme.PrimaryPillButton
 import com.example.util.CategoryIcons
 import com.example.util.DateFormatters
 import com.example.util.ImageStorageHelper
@@ -120,9 +117,15 @@ fun AddTransactionScreen(
     txId: Long = existingTransaction?.id ?: -1L,
     prefilledCaptured: CapturedTransactionEntity? = null
 ) {
+    val colors = PocketTheme.colors
     val isEdit = existingTransaction != null || txId > 0L
-    val txType = existingTransaction?.type ?: prefilledCaptured?.type ?: initialType
+
+    var selectedType by rememberSaveable(txId, prefilledCaptured?.id ?: -1L, initialType) {
+        mutableStateOf((existingTransaction?.type ?: prefilledCaptured?.type ?: initialType).name)
+    }
+    val txType = runCatching { TransactionType.valueOf(selectedType) }.getOrDefault(initialType)
     val isIncome = txType == TransactionType.INCOME
+
     var initializedFromExisting by rememberSaveable(txId, prefilledCaptured?.id ?: -1L) {
         mutableStateOf(existingTransaction != null || prefilledCaptured != null)
     }
@@ -162,6 +165,7 @@ fun AddTransactionScreen(
     var receiptUri by rememberSaveable(txId, prefilledCaptured?.id ?: -1L) {
         mutableStateOf(existingTransaction?.receiptImageUri)
     }
+
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var showDatePicker by remember { mutableStateOf(false) }
@@ -174,6 +178,7 @@ fun AddTransactionScreen(
     LaunchedEffect(existingTransaction?.id, prefilledCaptured?.id) {
         if (!initializedFromExisting) {
             if (existingTransaction != null) {
+                selectedType = existingTransaction.type.name
                 amountText = String.format(Locale.US, "%.2f", existingTransaction.amount)
                 titleText = existingTransaction.title
                 selectedCategory = existingTransaction.categoryName
@@ -184,6 +189,7 @@ fun AddTransactionScreen(
                 }
                 initializedFromExisting = true
             } else if (prefilledCaptured != null) {
+                selectedType = prefilledCaptured.type.name
                 amountText = String.format(Locale.US, "%.2f", prefilledCaptured.amount)
                 titleText = prefilledCaptured.title
                 selectedCategory = prefilledCaptured.suggestedCategory
@@ -245,712 +251,489 @@ fun AddTransactionScreen(
                     sessionCreatedUris.add(persistedUri)
                     receiptUri = persistedUri
                 } else {
-                    validationError = "Couldn't save the selected receipt photo. Please try another image."
+                    validationError = "Couldn't save that receipt photo. Try another image."
                 }
             }
         }
     }
 
     Box(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .background(colors.bg),
         contentAlignment = Alignment.TopCenter
     ) {
         Column(
             modifier = Modifier
                 .widthIn(max = 600.dp)
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp)
                 .navigationBarsPadding()
         ) {
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = SereneTheme.colors.surfaceContainerLowest),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                modifier = Modifier.fillMaxWidth()
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(18.dp)
+                // Two-segment Expense / Income pill toggle at top
+                Surface(
+                    shape = CircleShape,
+                    color = colors.surfaceMuted,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    // Header Indicator & Type/ID Badge
                     Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        listOf(
+                            TransactionType.EXPENSE to "Expense",
+                            TransactionType.INCOME to "Income"
+                        ).forEach { (type, label) ->
+                            val selected = txType == type
+                            Surface(
+                                onClick = {
+                                    selectedType = type.name
+                                    if (!isEdit) {
+                                        if (type == TransactionType.INCOME && selectedCategory == "Food") {
+                                            selectedCategory = "Salary"
+                                        } else if (type == TransactionType.EXPENSE && selectedCategory == "Salary") {
+                                            selectedCategory = "Food"
+                                        }
+                                    }
+                                },
+                                shape = CircleShape,
+                                color = if (selected) colors.surface else Color.Transparent,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag(if (type == TransactionType.INCOME) "toggle_income" else "toggle_expense")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = when {
+                                            selected && type == TransactionType.INCOME -> colors.positive
+                                            selected -> colors.ink
+                                            else -> colors.muted
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Huge centred Display-size amount card
+                PocketCard(contentPadding = PaddingValues(horizontal = 20.dp, vertical = 26.dp)) {
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = if (isIncome) "AMOUNT RECEIVED" else "AMOUNT SPENT",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.muted
+                        )
+                        Row(
+                            verticalAlignment = Alignment.Bottom,
+                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "LKR",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = colors.muted,
+                                modifier = Modifier.padding(bottom = 6.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Box(
+                                modifier = Modifier.widthIn(min = 90.dp, max = 240.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (amountText.isEmpty()) {
+                                    Text(
+                                        text = "0.00",
+                                        style = MaterialTheme.typography.displayLarge,
+                                        color = colors.faint,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                                BasicTextField(
+                                    value = amountText,
+                                    onValueChange = { input ->
+                                        val cleaned = input.filter { it.isDigit() || it == '.' }
+                                        if (cleaned.count { it == '.' } <= 1) {
+                                            amountText = cleaned
+                                            validationError = null
+                                        }
+                                    },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    textStyle = MaterialTheme.typography.displayLarge.copy(
+                                        color = if (isIncome) colors.positive else colors.ink,
+                                        textAlign = TextAlign.Center
+                                    ),
+                                    cursorBrush = SolidColor(colors.primary),
+                                    modifier = Modifier.testTag("tx_amount_input")
+                                )
+                            }
+                        }
+
+                        val isCashSelected = selectedPaymentMethod.equals("Cash", ignoreCase = true)
+                        Text(
+                            text = if (isCashSelected) {
+                                "Cash · won't change $bankName balance"
+                            } else {
+                                "$bankName · $selectedPaymentMethod"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (isCashSelected) colors.primary else colors.muted,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+
+                // Category chips
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "CATEGORY",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.muted,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(categories, key = { it.id }) { cat ->
+                            val isSelected = cat.name.equals(selectedCategory, ignoreCase = true)
+                            val tint = CategoryTints.forCategory(cat.name, colors.isDark)
+                            Surface(
+                                onClick = { selectedCategory = cat.name },
+                                shape = CircleShape,
+                                color = if (isSelected) colors.ink else colors.surface,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("tx_cat_chip_${cat.name}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = CategoryIcons.iconFor(cat.iconKey),
+                                        contentDescription = null,
+                                        tint = if (isSelected) colors.bg else tint.second,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = cat.name,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (isSelected) colors.bg else colors.ink
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Details card: Description, Date, Receipt
+                PocketCard(contentPadding = PaddingValues(20.dp)) {
+                    PocketInputField(
+                        label = "Description",
+                        value = titleText,
+                        onValueChange = {
+                            titleText = it
+                            validationError = null
+                        },
+                        placeholder = "What was this for?",
+                        inputTestTag = "tx_description_input"
+                    )
+
+                    Spacer(modifier = Modifier.height(16.dp))
+                    PocketInsetDivider(startIndent = 0.dp)
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 60.dp)
+                            .clickable { showDatePicker = true }
+                            .padding(vertical = 10.dp)
+                            .testTag("tx_change_date_button"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(30.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (isIncome) SereneTheme.colors.incomeContainer else SereneTheme.colors.tertiaryFixed
-                                    ),
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(colors.surfaceMuted),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = if (isIncome) Icons.Outlined.ArrowDownward else Icons.Outlined.ArrowUpward,
+                                    imageVector = Icons.Outlined.CalendarToday,
                                     contentDescription = null,
-                                    tint = if (isIncome) SereneTheme.colors.onIncomeContainer else SereneTheme.colors.onTertiaryFixed,
+                                    tint = colors.ink,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
-                            Text(
-                                text = when {
-                                    isEdit && isIncome -> "Edit Income"
-                                    isEdit -> "Edit Expense"
-                                    isIncome -> "New Income"
-                                    else -> "New Expense"
-                                },
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                        Surface(
-                            color = if (existingTransaction != null) {
-                                SereneTheme.colors.surfaceContainerHigh
-                            } else if (isIncome) {
-                                SereneTheme.colors.incomeContainer
-                            } else {
-                                SereneTheme.colors.tertiaryFixed
-                            },
-                            shape = CircleShape
-                        ) {
-                            Text(
-                                text = if (existingTransaction != null) {
-                                    "ID #LK-${existingTransaction.id + 8400}"
-                                } else if (isIncome) {
-                                    "INCOME"
-                                } else {
-                                    "EXPENSE"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (existingTransaction != null) {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                } else if (isIncome) {
-                                    SereneTheme.colors.onIncomeContainer
-                                } else {
-                                    SereneTheme.colors.onTertiaryFixed
-                                },
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-
-                    // Prominent Numeric Amount Input
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = SereneTheme.colors.surfaceContainerLow,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = if (txType == TransactionType.INCOME) "AMOUNT RECEIVED" else "AMOUNT SPENT",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
+                            Column {
+                                Text("Date", style = MaterialTheme.typography.bodySmall, color = colors.muted)
                                 Text(
-                                    text = "LKR",
-                                    style = MaterialTheme.typography.headlineSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Box(
-                                    modifier = Modifier.widthIn(min = 90.dp, max = 230.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (amountText.isEmpty()) {
-                                        Text(
-                                            text = "0.00",
-                                            style = MaterialTheme.typography.displayMedium,
-                                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
-                                            textAlign = TextAlign.Center
-                                        )
-                                    }
-                                    BasicTextField(
-                                        value = amountText,
-                                        onValueChange = { input ->
-                                            val cleaned = input.filter { it.isDigit() || it == '.' }
-                                            if (cleaned.count { it == '.' } <= 1) {
-                                                amountText = cleaned
-                                                validationError = null
-                                            }
-                                        },
-                                        singleLine = true,
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                        textStyle = MaterialTheme.typography.displayMedium.copy(
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            textAlign = TextAlign.Center
-                                        ),
-                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                        modifier = Modifier.testTag("tx_amount_input")
-                                    )
-                                }
-                            }
-                            val isCashSelected = selectedPaymentMethod.equals("Cash", ignoreCase = true)
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (isCashSelected) Icons.Outlined.Payments else Icons.Outlined.AccountBalanceWallet,
-                                    contentDescription = null,
-                                    tint = if (isCashSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text(
-                                    text = if (isCashSelected) {
-                                        "Cash • Recorded only, won't affect $bankName balance"
-                                    } else {
-                                        "$bankName ($selectedPaymentMethod)"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (isCashSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    text = DateFormatters.formatPickerDate(selectedTimestamp),
+                                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                                    color = colors.ink
                                 )
                             }
                         }
+                        Text("Change", style = MaterialTheme.typography.labelLarge, color = colors.primary)
                     }
 
-                    // Description Field
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "Description",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 4.dp)
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = SereneTheme.colors.surfaceContainer,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(54.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(horizontal = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Storefront,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Box(
-                                    modifier = Modifier.weight(1f),
-                                    contentAlignment = Alignment.CenterStart
-                                ) {
-                                    if (titleText.isEmpty()) {
-                                        Text(
-                                            text = "What was this for?",
-                                            style = MaterialTheme.typography.bodyLarge,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                                        )
-                                    }
-                                    BasicTextField(
-                                        value = titleText,
-                                        onValueChange = {
-                                            titleText = it
-                                            validationError = null
-                                        },
-                                        singleLine = true,
-                                        textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        ),
-                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("tx_description_input")
-                                    )
-                                }
-                                if (titleText.isNotEmpty()) {
-                                    IconButton(
-                                        onClick = { titleText = "" },
-                                        modifier = Modifier.size(32.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Cancel,
-                                            contentDescription = "Clear description",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    PocketInsetDivider(startIndent = 0.dp)
 
-                    // Category Selector
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 4.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "Category",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = "${categories.size} Available",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            contentPadding = PaddingValues(horizontal = 2.dp)
-                        ) {
-                            items(categories, key = { it.id }) { cat ->
-                                val isSelected = cat.name.equals(selectedCategory, ignoreCase = true)
-                                Surface(
-                                    onClick = { selectedCategory = cat.name },
-                                    shape = CircleShape,
-                                    color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else SereneTheme.colors.surfaceContainer,
-                                    modifier = Modifier
-                                        .height(40.dp)
-                                        .testTag("tx_cat_chip_${cat.name}")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 14.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = if (isSelected) Icons.Outlined.Check else CategoryIcons.iconFor(cat.iconKey),
-                                            contentDescription = null,
-                                            tint = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Text(
-                                            text = cat.name,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Payment Method Selector
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 4.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "Payment Method",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = "${paymentMethodOptions.size} Available",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            contentPadding = PaddingValues(horizontal = 2.dp)
-                        ) {
-                            items(paymentMethodOptions) { (methodName, methodIcon) ->
-                                val isSelected = selectedPaymentMethod == methodName
-                                Surface(
-                                    onClick = { selectedPaymentMethod = methodName },
-                                    shape = CircleShape,
-                                    color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else SereneTheme.colors.surfaceContainer,
-                                    modifier = Modifier
-                                        .height(40.dp)
-                                        .testTag("tx_payment_chip_$methodName")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 14.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = if (isSelected) Icons.Outlined.Check else methodIcon,
-                                            contentDescription = null,
-                                            tint = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Text(
-                                            text = methodName,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        if (selectedPaymentMethod.equals("Cash", ignoreCase = true)) {
-                            Text(
-                                text = "Cash payments are documented in your activity & insights without changing your bank balance.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(horizontal = 4.dp)
-                            )
-                        }
-                    }
-
-                    // Date Picker Row
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = SereneTheme.colors.surfaceContainer,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(12.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(40.dp)
-                                            .clip(CircleShape)
-                                            .background(SereneTheme.colors.surfaceContainerHigh),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.CalendarToday,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-                                    Column {
-                                        Text(
-                                            text = "Date",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        Text(
-                                            text = DateFormatters.formatPickerDate(selectedTimestamp),
-                                            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                    }
-                                }
-
-                                Surface(
-                                    onClick = { showDatePicker = true },
-                                    shape = CircleShape,
-                                    color = SereneTheme.colors.surfaceContainerHigh,
-                                    modifier = Modifier.testTag("tx_change_date_button")
-                                ) {
-                                    Text(
-                                        text = "Change",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                                    )
-                                }
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 4.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Schedule,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = "Logged at ${DateFormatters.formatTime(selectedTimestamp)}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier = Modifier.clickable {
-                                    photoPickerLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                    )
-                                }
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Receipt,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = if (receiptUri != null) "Receipt Attached" else "Attach Receipt",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-                    }
-
-                    // Receipt Preview Card
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = SereneTheme.colors.surfaceContainerLow,
+                    // Receipt attachment row
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 60.dp)
                             .clickable {
                                 photoPickerLauncher.launch(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                 )
                             }
+                            .padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        if (isSavingReceipt) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                                Text(
-                                    text = "Saving receipt photo...",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            if (isSavingReceipt) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(22.dp),
+                                    strokeWidth = 2.dp,
+                                    color = colors.primary
                                 )
-                            }
-                        } else if (receiptUri != null) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
+                                Text("Saving receipt…", style = MaterialTheme.typography.bodyMedium, color = colors.muted)
+                            } else if (receiptUri != null) {
                                 SubcomposeAsyncImage(
                                     model = ImageRequest.Builder(context)
                                         .data(ImageStorageHelper.toCoilModel(receiptUri))
                                         .crossfade(true)
                                         .build(),
-                                    contentDescription = "Attached receipt photo",
+                                    contentDescription = "Receipt photo",
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier
-                                        .size(64.dp)
-                                        .clip(RoundedCornerShape(8.dp)),
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(12.dp)),
                                     error = {
                                         Box(
                                             modifier = Modifier
-                                                .size(64.dp)
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(SereneTheme.colors.surfaceContainerHigh),
+                                                .size(44.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(colors.surfaceMuted),
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.Receipt,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary
-                                            )
+                                            Icon(Icons.Outlined.Receipt, null, tint = colors.muted)
                                         }
                                     }
                                 )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.CheckCircle,
-                                            contentDescription = null,
-                                            tint = SereneTheme.colors.income,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                        Text(
-                                            text = "Receipt Photo Attached",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = SereneTheme.colors.income
-                                        )
-                                    }
+                                Column {
                                     Text(
-                                        text = titleText.ifBlank { "Transaction Receipt" },
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        text = "Receipt attached",
+                                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                                        color = colors.ink
                                     )
                                     Text(
                                         text = "Tap to replace photo",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = colors.muted
                                     )
                                 }
-                                IconButton(onClick = { receiptUri = null }) {
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(colors.surfaceMuted),
+                                    contentAlignment = Alignment.Center
+                                ) {
                                     Icon(
-                                        imageVector = Icons.Outlined.Delete,
-                                        contentDescription = "Remove receipt",
-                                        tint = MaterialTheme.colorScheme.error
+                                        imageVector = Icons.Outlined.AddPhotoAlternate,
+                                        contentDescription = null,
+                                        tint = colors.ink,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Column {
+                                    Text(
+                                        text = "Receipt photo",
+                                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                                        color = colors.ink
+                                    )
+                                    Text(
+                                        text = "Optional · stored privately on device",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.muted
                                     )
                                 }
                             }
-                        } else {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.AddPhotoAlternate,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                                Text(
-                                    text = "Tap to attach a receipt photo from Gallery",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-
-                    if (validationError != null) {
-                        Text(
-                            text = validationError!!,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.padding(horizontal = 4.dp)
-                        )
-                    }
-
-                    // Action Buttons
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(
-                            enabled = !isSavingReceipt && !isSavingTx,
-                            onClick = {
-                                val parsedAmount = amountText.replace(",", "").trim().toDoubleOrNull()
-                                if (parsedAmount == null || parsedAmount <= 0.0) {
-                                    validationError = "Please enter a valid amount greater than 0."
-                                    return@Button
-                                }
-                                isSavingTx = true
-                                val finalTitle = titleText.trim().ifBlank { selectedCategory }
-                                sessionCreatedUris
-                                    .filter { it != receiptUri }
-                                    .forEach { ImageStorageHelper.deleteOwnedImage(context, it) }
-                                sessionCreatedUris.clear()
-                                onSave(
-                                    TransactionEntity(
-                                        id = existingTransaction?.id ?: if (txId > 0L) txId else 0L,
-                                        title = finalTitle,
-                                        amount = parsedAmount,
-                                        type = txType,
-                                        categoryName = selectedCategory,
-                                        paymentMethod = selectedPaymentMethod,
-                                        timestamp = selectedTimestamp,
-                                        receiptImageUri = receiptUri,
-                                        notes = existingTransaction?.notes
-                                            ?: prefilledCaptured?.let { "Auto-captured from ${it.sourceLabel}" }
-                                            ?: ""
-                                    )
-                                )
-                            },
-                            shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(56.dp)
-                                .testTag("save_transaction_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Save,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = when {
-                                    isEdit -> "Save Entry"
-                                    isIncome -> "Save Income"
-                                    else -> "Save Expense"
-                                },
-                                style = MaterialTheme.typography.labelLarge
-                            )
                         }
 
-                        if (existingTransaction != null) {
-                            Button(
-                                onClick = { showDeleteConfirm = true },
-                                shape = CircleShape,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.errorContainer,
-                                    contentColor = MaterialTheme.colorScheme.onErrorContainer
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("delete_transaction_button")
+                        if (receiptUri != null && !isSavingReceipt) {
+                            IconButton(
+                                onClick = { receiptUri = null },
+                                modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.Delete,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
+                                    contentDescription = "Remove receipt",
+                                    tint = colors.negative
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Delete Entry", style = MaterialTheme.typography.labelLarge)
                             }
-                        } else {
-                            TextButton(
-                                onClick = cancelAndCleanup,
-                                modifier = Modifier.fillMaxWidth()
+                        } else if (!isSavingReceipt) {
+                            Text("Add", style = MaterialTheme.typography.labelLarge, color = colors.primary)
+                        }
+                    }
+                }
+
+                // Payment method pills
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "PAYMENT METHOD",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.muted,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(paymentMethodOptions) { (methodName, methodIcon) ->
+                            val isSelected = selectedPaymentMethod == methodName
+                            Surface(
+                                onClick = { selectedPaymentMethod = methodName },
+                                shape = CircleShape,
+                                color = if (isSelected) colors.ink else colors.surface,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("tx_payment_chip_$methodName")
                             ) {
-                                Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = methodIcon,
+                                        contentDescription = null,
+                                        tint = if (isSelected) colors.bg else colors.muted,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = methodName,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (isSelected) colors.bg else colors.ink
+                                    )
+                                }
                             }
                         }
                     }
                 }
+
+                if (validationError != null) {
+                    Text(
+                        text = validationError!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.negative,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
             }
-            Spacer(modifier = Modifier.height(16.dp))
+
+            // Pinned bottom action area
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(colors.bg)
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                PrimaryPillButton(
+                    text = when {
+                        isEdit -> "Save entry"
+                        isIncome -> "Save income"
+                        else -> "Save expense"
+                    },
+                    enabled = !isSavingReceipt && !isSavingTx,
+                    onClick = {
+                        val parsedAmount = amountText.replace(",", "").trim().toDoubleOrNull()
+                        if (parsedAmount == null || parsedAmount <= 0.0) {
+                            validationError = "Enter a valid amount greater than 0."
+                            return@PrimaryPillButton
+                        }
+                        isSavingTx = true
+                        val finalTitle = titleText.trim().ifBlank { selectedCategory }
+                        sessionCreatedUris
+                            .filter { it != receiptUri }
+                            .forEach { ImageStorageHelper.deleteOwnedImage(context, it) }
+                        sessionCreatedUris.clear()
+                        onSave(
+                            TransactionEntity(
+                                id = existingTransaction?.id ?: if (txId > 0L) txId else 0L,
+                                title = finalTitle,
+                                amount = parsedAmount,
+                                type = txType,
+                                categoryName = selectedCategory,
+                                paymentMethod = selectedPaymentMethod,
+                                timestamp = selectedTimestamp,
+                                receiptImageUri = receiptUri,
+                                notes = existingTransaction?.notes
+                                    ?: prefilledCaptured?.let { "Auto-captured from ${it.sourceLabel}" }
+                                    ?: ""
+                            )
+                        )
+                    },
+                    modifier = Modifier.testTag("save_transaction_button")
+                )
+
+                if (existingTransaction != null) {
+                    TextButton(
+                        onClick = { showDeleteConfirm = true },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("delete_transaction_button")
+                    ) {
+                        Text(
+                            text = "Delete entry",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = colors.negative
+                        )
+                    }
+                } else {
+                    TextButton(
+                        onClick = cancelAndCleanup,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Text(
+                            text = "Cancel",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = colors.muted
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -986,26 +769,55 @@ fun AddTransactionScreen(
     }
 
     if (showDeleteConfirm && existingTransaction != null) {
-        AlertDialog(
-            onDismissRequest = { showDeleteConfirm = false },
-            title = { Text("Delete Transaction?") },
-            text = { Text("Remove \"${existingTransaction.title}\" and revert its effect on your bank balance?") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showDeleteConfirm = false
-                        onDelete(existingTransaction)
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+        Dialog(onDismissRequest = { showDeleteConfirm = false }) {
+            Surface(
+                shape = RoundedCornerShape(26.dp),
+                color = colors.surface,
+                shadowElevation = 8.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(22.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text("Delete")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDeleteConfirm = false }) {
-                    Text("Cancel")
+                    Text(
+                        text = "Delete entry?",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = colors.ink
+                    )
+                    Text(
+                        text = "Remove \"${existingTransaction.title}\" and revert its effect on your balance.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.muted
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Button(
+                        onClick = {
+                            showDeleteConfirm = false
+                            onDelete(existingTransaction)
+                        },
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.negative,
+                            contentColor = colors.onNegative
+                        ),
+                        elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                    ) {
+                        Text("Delete", style = MaterialTheme.typography.labelLarge)
+                    }
+                    TextButton(
+                        onClick = { showDeleteConfirm = false },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Text("Cancel", color = colors.muted, style = MaterialTheme.typography.labelLarge)
+                    }
                 }
             }
-        )
+        }
     }
 }

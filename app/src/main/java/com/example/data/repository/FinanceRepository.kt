@@ -16,6 +16,7 @@ import com.example.util.BackupPayload
 import com.example.util.BankNotificationParser
 import com.example.util.HotlinkedImages
 import com.example.util.ImageStorageHelper
+import com.example.widget.refreshPocketwiseWidgets
 import kotlinx.coroutines.flow.Flow
 import java.util.Calendar
 
@@ -51,10 +52,17 @@ class FinanceRepository(
 
         prefsRepo.setBankBalance(142500.0, "Commercial Bank")
         prefsRepo.markSeeded()
+        refreshWidget()
+    }
+
+    private suspend fun refreshWidget() {
+        val ctx = appContext ?: return
+        refreshPocketwiseWidgets(ctx)
     }
 
     suspend fun setBankBalance(amount: Double, bankName: String? = null) {
         prefsRepo.setBankBalance(amount.coerceAtLeast(0.0), bankName)
+        refreshWidget()
     }
 
     suspend fun setUserProfile(userName: String, bankName: String) {
@@ -67,6 +75,7 @@ class FinanceRepository(
 
     suspend fun setMonthlySalaryBudget(amount: Double) {
         prefsRepo.setMonthlySalaryBudget(amount)
+        refreshWidget()
     }
 
     suspend fun setAutoCaptureEnabled(enabled: Boolean) {
@@ -156,6 +165,7 @@ class FinanceRepository(
                 }
             }
         }
+        refreshWidget()
     }
 
     suspend fun deleteTransaction(transaction: TransactionEntity) {
@@ -164,6 +174,7 @@ class FinanceRepository(
         if (revertDelta != 0.0) {
             prefsRepo.adjustBankBalance(revertDelta)
         }
+        refreshWidget()
     }
 
     suspend fun restoreDeletedTransaction(transaction: TransactionEntity) {
@@ -172,6 +183,7 @@ class FinanceRepository(
         if (applyDelta != 0.0) {
             prefsRepo.adjustBankBalance(applyDelta)
         }
+        refreshWidget()
     }
 
     suspend fun saveGoal(goal: SavingsGoalEntity) {
@@ -209,6 +221,7 @@ class FinanceRepository(
         )
         dao.insertTransaction(tx)
         prefsRepo.adjustBankBalance(-goal.targetAmount)
+        refreshWidget()
     }
 
     suspend fun deleteGoal(goalId: Long) {
@@ -318,6 +331,7 @@ class FinanceRepository(
         prefsRepo.setMonthlySalaryBudget(payload.monthlySalaryBudget)
         prefsRepo.markSeeded()
         migrateUnpersistedImages()
+        refreshWidget()
     }
 
     private fun defaultCategories(): List<CategoryEntity> = listOf(

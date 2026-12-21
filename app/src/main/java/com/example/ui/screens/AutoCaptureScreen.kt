@@ -4,6 +4,7 @@ import android.content.Intent
 import android.provider.Settings
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -25,37 +27,22 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AccountBalance
-import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ArrowUpward
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.DoneAll
-import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
-import androidx.compose.material.icons.outlined.Inbox
-import androidx.compose.material.icons.outlined.NotificationsActive
-import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.Science
 import androidx.compose.material.icons.outlined.Shield
-import androidx.compose.material.icons.outlined.Sms
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -68,12 +55,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -81,7 +69,13 @@ import com.example.data.local.CapturedTransactionEntity
 import com.example.data.local.TransactionType
 import com.example.data.preferences.UserPrefs
 import com.example.service.BankNotificationListenerService
-import com.example.ui.theme.SereneTheme
+import com.example.ui.components.PocketInputField
+import com.example.ui.theme.AttentionBanner
+import com.example.ui.theme.PocketCard
+import com.example.ui.theme.PocketInsetDivider
+import com.example.ui.theme.PocketSectionLabel
+import com.example.ui.theme.PocketTheme
+import com.example.ui.theme.PrimaryPillButton
 import com.example.util.DateFormatters
 import com.example.util.LkrFormatter
 import kotlinx.coroutines.launch
@@ -131,6 +125,7 @@ fun AutoCaptureScreen(
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = PocketTheme.colors
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
@@ -143,7 +138,6 @@ fun AutoCaptureScreen(
     var testBodyText by remember { mutableStateOf(sampleAlerts.first().text) }
     var testFeedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
 
-    // Automatically re-check notification access whenever user returns from Android Settings
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -167,7 +161,9 @@ fun AutoCaptureScreen(
     }
 
     Box(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .background(colors.bg),
         contentAlignment = Alignment.TopCenter
     ) {
         LazyColumn(
@@ -175,265 +171,136 @@ fun AutoCaptureScreen(
                 .widthIn(max = 600.dp)
                 .fillMaxSize()
                 .navigationBarsPadding(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 32.dp),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Permission & Privacy Status Card
+            // Yellow AttentionBanner when access isn't granted; calm green card when connected
             item {
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (hasNotificationAccess) {
-                            SereneTheme.colors.incomeContainer.copy(alpha = 0.5f)
-                        } else {
-                            SereneTheme.colors.surfaceContainerLow
-                        }
-                    ),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                if (!hasNotificationAccess) {
+                    AttentionBanner(
+                        text = "Turn on Notification Access so Pocketwise can read bank alerts",
+                        buttonLabel = "Enable",
+                        onButtonClick = ::openNotificationListenerSettings,
+                        modifier = Modifier.testTag("open_notification_access_button")
+                    )
+                } else {
+                    PocketCard(
+                        containerColor = colors.surface,
+                        onClick = ::openNotificationListenerSettings,
+                        modifier = Modifier.testTag("manage_notification_access_button")
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(46.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (hasNotificationAccess) SereneTheme.colors.income
-                                        else MaterialTheme.colorScheme.primaryContainer
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = if (hasNotificationAccess) {
-                                        Icons.Outlined.NotificationsActive
-                                    } else {
-                                        Icons.Outlined.NotificationsOff
-                                    },
-                                    contentDescription = null,
-                                    tint = if (hasNotificationAccess) {
-                                        MaterialTheme.colorScheme.onPrimary
-                                    } else {
-                                        MaterialTheme.colorScheme.onPrimaryContainer
-                                    },
-                                    modifier = Modifier.size(24.dp)
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Outlined.CheckCircle,
+                                contentDescription = null,
+                                tint = colors.ink,
+                                modifier = Modifier.size(24.dp)
+                            )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = if (hasNotificationAccess) {
-                                        "Notification Access Connected"
-                                    } else {
-                                        "Enable Notification Access"
-                                    },
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = MaterialTheme.colorScheme.onSurface
+                                    text = "Connected on this device",
+                                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    color = colors.ink
                                 )
                                 Text(
-                                    text = if (hasNotificationAccess) {
-                                        "Pocketwise can read incoming bank alerts locally on this device."
-                                    } else {
-                                        "Required so Pocketwise can detect bank app & SMS transaction alerts."
-                                    },
+                                    text = "Tap to manage Android permission",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = colors.muted
                                 )
-                            }
-                        }
-
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = SereneTheme.colors.surfaceContainerLowest.copy(alpha = 0.85f),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Shield,
-                                    contentDescription = null,
-                                    tint = SereneTheme.colors.income,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = "100% on-device privacy. OTPs, promos, and declined alerts are automatically ignored. Nothing leaves your phone.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-
-                        if (!hasNotificationAccess) {
-                            Button(
-                                onClick = ::openNotificationListenerSettings,
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("open_notification_access_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.NotificationsActive,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Grant Notification Access")
-                            }
-                        } else {
-                            OutlinedButton(
-                                onClick = ::openNotificationListenerSettings,
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("manage_notification_access_button")
-                            ) {
-                                Text("Manage Android Permission")
                             }
                         }
                     }
                 }
             }
 
-            // Auto-Capture Controls Card
+            // Capture Settings Card
             item {
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = SereneTheme.colors.surfaceContainerLow),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        Text(
-                            text = "CAPTURE SETTINGS",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-
-                        ToggleSettingItem(
-                            icon = Icons.Outlined.AutoAwesome,
-                            title = "Auto-Capture Bank Alerts",
-                            subtitle = "Scan bank app, wallet, and SMS notifications for LKR amounts",
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PocketSectionLabel(text = "Capture settings")
+                    PocketCard(contentPadding = PaddingValues(20.dp)) {
+                        MuseToggleRow(
+                            title = "Auto-capture bank alerts",
+                            subtitle = "Detect LKR payments from notifications",
                             checked = userPrefs.autoCaptureEnabled,
                             tag = "auto_capture_master_switch",
                             onCheckedChange = { enabled ->
                                 onToggleEnabled(enabled)
                                 if (enabled && !hasNotificationAccess) {
-                                    onShowMessage("Grant Notification Access above to start capturing live alerts")
+                                    onShowMessage("Grant Notification Access above to capture live alerts")
                                 }
                             }
                         )
-
-                        ToggleSettingItem(
-                            icon = Icons.Outlined.CheckCircle,
-                            title = "Auto-Save Directly to Ledger",
+                        Spacer(modifier = Modifier.height(10.dp))
+                        PocketInsetDivider(startIndent = 0.dp)
+                        Spacer(modifier = Modifier.height(10.dp))
+                        MuseToggleRow(
+                            title = "Auto-save directly",
                             subtitle = if (userPrefs.autoCaptureAutoSave) {
-                                "Adds detected alerts immediately and updates balance"
+                                "Adds straight to ledger and updates balance"
                             } else {
-                                "Off (recommended): hold alerts in Review Queue first"
+                                "Off: hold alerts in queue for review"
                             },
                             checked = userPrefs.autoCaptureAutoSave,
                             tag = "auto_capture_autosave_switch",
                             onCheckedChange = onToggleAutoSave
                         )
+                        Spacer(modifier = Modifier.height(14.dp))
+                        PocketInsetDivider(startIndent = 0.dp)
+                        Spacer(modifier = Modifier.height(14.dp))
 
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(
-                                text = "Sources to listen to",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                        Text(
+                            text = "Sources",
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                            color = colors.muted
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            SourcePillChip(
+                                label = "SMS Alerts",
+                                selected = userPrefs.autoCaptureSms,
+                                tag = "source_chip_sms",
+                                onClick = {
+                                    onUpdateSources(!userPrefs.autoCaptureSms, userPrefs.autoCaptureBanks, userPrefs.autoCaptureWallets)
+                                }
                             )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                FilterChip(
-                                    selected = userPrefs.autoCaptureSms,
-                                    onClick = {
-                                        onUpdateSources(
-                                            !userPrefs.autoCaptureSms,
-                                            userPrefs.autoCaptureBanks,
-                                            userPrefs.autoCaptureWallets
-                                        )
-                                    },
-                                    label = { Text("SMS Alerts") },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = if (userPrefs.autoCaptureSms) Icons.Outlined.Check else Icons.Outlined.Sms,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = SereneTheme.colors.primaryFixed,
-                                        selectedLabelColor = SereneTheme.colors.onPrimaryFixed
-                                    ),
-                                    modifier = Modifier.testTag("source_chip_sms")
-                                )
-                                FilterChip(
-                                    selected = userPrefs.autoCaptureBanks,
-                                    onClick = {
-                                        onUpdateSources(
-                                            userPrefs.autoCaptureSms,
-                                            !userPrefs.autoCaptureBanks,
-                                            userPrefs.autoCaptureWallets
-                                        )
-                                    },
-                                    label = { Text("Bank Apps") },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = if (userPrefs.autoCaptureBanks) Icons.Outlined.Check else Icons.Outlined.AccountBalance,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = SereneTheme.colors.primaryFixed,
-                                        selectedLabelColor = SereneTheme.colors.onPrimaryFixed
-                                    ),
-                                    modifier = Modifier.testTag("source_chip_banks")
-                                )
-                                FilterChip(
-                                    selected = userPrefs.autoCaptureWallets,
-                                    onClick = {
-                                        onUpdateSources(
-                                            userPrefs.autoCaptureSms,
-                                            userPrefs.autoCaptureBanks,
-                                            !userPrefs.autoCaptureWallets
-                                        )
-                                    },
-                                    label = { Text("Wallet Apps") },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = if (userPrefs.autoCaptureWallets) Icons.Outlined.Check else Icons.Outlined.AccountBalanceWallet,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = SereneTheme.colors.primaryFixed,
-                                        selectedLabelColor = SereneTheme.colors.onPrimaryFixed
-                                    ),
-                                    modifier = Modifier.testTag("source_chip_wallets")
-                                )
-                            }
+                            SourcePillChip(
+                                label = "Bank Apps",
+                                selected = userPrefs.autoCaptureBanks,
+                                tag = "source_chip_banks",
+                                onClick = {
+                                    onUpdateSources(userPrefs.autoCaptureSms, !userPrefs.autoCaptureBanks, userPrefs.autoCaptureWallets)
+                                }
+                            )
+                            SourcePillChip(
+                                label = "Wallet Apps",
+                                selected = userPrefs.autoCaptureWallets,
+                                tag = "source_chip_wallets",
+                                onClick = {
+                                    onUpdateSources(userPrefs.autoCaptureSms, userPrefs.autoCaptureBanks, !userPrefs.autoCaptureWallets)
+                                }
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Shield,
+                                contentDescription = null,
+                                tint = colors.muted,
+                                modifier = Modifier.size(16.dp)
+                            )
                             Text(
-                                text = "Supports Commercial Bank, Sampath, HNB, BOC, People's Bank, NTB, FriMi, Seylan, DFCC, NDB, Genie, eZ Cash, mCash & LANKAQR.",
+                                text = "OTPs and promos are ignored. Everything stays on your phone.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = colors.muted
                             )
                         }
                     }
@@ -442,90 +309,48 @@ fun AutoCaptureScreen(
 
             // Review Queue Header
             item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Inbox,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = "PENDING REVIEW (${capturedItems.size})",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    if (capturedItems.size > 1) {
-                        TextButton(
-                            onClick = onApproveAll,
-                            modifier = Modifier.testTag("approve_all_captured_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.DoneAll,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
+                PocketSectionLabel(
+                    text = "Pending review · ${capturedItems.size}",
+                    trailing = {
+                        if (capturedItems.size > 1) {
+                            Text(
+                                text = "Approve all",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = colors.primary,
+                                modifier = Modifier
+                                    .clickable(onClick = onApproveAll)
+                                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                                    .testTag("approve_all_captured_button")
                             )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Approve All")
                         }
                     }
-                }
+                )
             }
 
             if (capturedItems.isEmpty()) {
                 item {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = SereneTheme.colors.surfaceContainerLow,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
+                    PocketCard(contentPadding = PaddingValues(horizontal = 24.dp, vertical = 28.dp)) {
                         Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(24.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(CircleShape)
-                                    .background(SereneTheme.colors.surfaceContainerHigh),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Inbox,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                            }
                             Text(
-                                text = "No captured alerts waiting",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.onSurface
+                                text = "All caught up",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = colors.ink
                             )
                             Text(
-                                text = "When a bank or SMS payment alert arrives, it will show up here ready to approve in one tap.",
+                                text = "Incoming bank or SMS alerts will appear here ready to approve.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = colors.muted
                             )
                         }
                     }
                 }
             } else {
                 items(capturedItems, key = { it.id }) { item ->
-                    CapturedAlertCard(
+                    MuseCapturedAlertCard(
                         item = item,
                         onApprove = { onApprove(item) },
                         onEdit = { onEditCaptured(item) },
@@ -534,141 +359,127 @@ fun AutoCaptureScreen(
                 }
             }
 
-            // Test Parser Tool (Collapsible)
+            // Collapsible Test Alert Parser
             item {
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = SereneTheme.colors.surfaceContainerLow),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Surface(
-                            onClick = { showTester = !showTester },
-                            color = SereneTheme.colors.surfaceContainerLowest,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("toggle_alert_tester_button")
+                PocketCard(contentPadding = PaddingValues(20.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clickable { showTester = !showTester }
+                            .testTag("toggle_alert_tester_button"),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.weight(1f)
                         ) {
-                            Row(
+                            Box(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(colors.primarySoft),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Science,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Column {
-                                        Text(
-                                            text = "Test Alert Parser",
-                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        Text(
-                                            text = "Paste a bank SMS or try a sample alert",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
                                 Icon(
-                                    imageVector = if (showTester) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                                    contentDescription = if (showTester) "Collapse tester" else "Expand tester",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    imageVector = Icons.Outlined.Science,
+                                    contentDescription = null,
+                                    tint = colors.primary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = "Test alert parser",
+                                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                                    color = colors.ink
+                                )
+                                Text(
+                                    text = "Try a sample SMS or paste your own",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.muted
                                 )
                             }
                         }
+                        Icon(
+                            imageVector = if (showTester) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                            contentDescription = if (showTester) "Collapse tester" else "Expand tester",
+                            tint = colors.faint
+                        )
+                    }
 
-                        AnimatedVisibility(visible = showTester) {
-                            Column(
-                                modifier = Modifier.padding(top = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    AnimatedVisibility(visible = showTester) {
+                        Column(
+                            modifier = Modifier.padding(top = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    sampleAlerts.forEach { preset ->
-                                        FilterChip(
-                                            selected = testBodyText == preset.text,
-                                            onClick = {
-                                                testSourceTitle = preset.sourceTitle
-                                                testBodyText = preset.text
-                                                testFeedback = null
-                                            },
-                                            label = { Text(preset.chipLabel, maxLines = 1) }
-                                        )
-                                    }
-                                }
-
-                                OutlinedTextField(
-                                    value = testSourceTitle,
-                                    onValueChange = {
-                                        testSourceTitle = it
-                                        testFeedback = null
-                                    },
-                                    label = { Text("Sender / Bank App Name") },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-
-                                OutlinedTextField(
-                                    value = testBodyText,
-                                    onValueChange = {
-                                        testBodyText = it
-                                        testFeedback = null
-                                    },
-                                    label = { Text("Notification / SMS text") },
-                                    minLines = 3,
-                                    maxLines = 5,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("test_alert_text_input")
-                                )
-
-                                testFeedback?.let { (isSuccess, msg) ->
-                                    Text(
-                                        text = msg,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (isSuccess) SereneTheme.colors.income else MaterialTheme.colorScheme.error
+                                sampleAlerts.forEach { preset ->
+                                    SourcePillChip(
+                                        label = preset.chipLabel,
+                                        selected = testBodyText == preset.text,
+                                        onClick = {
+                                            testSourceTitle = preset.sourceTitle
+                                            testBodyText = preset.text
+                                            testFeedback = null
+                                        }
                                     )
                                 }
-
-                                Button(
-                                    onClick = {
-                                        scope.launch {
-                                            val result = onTestAndQueue(testBodyText, testSourceTitle)
-                                            result.fold(
-                                                onSuccess = { item ->
-                                                    val sign = if (item.type == TransactionType.INCOME) "+" else "–"
-                                                    testFeedback = true to "Detected: ${item.title} ($sign ${LkrFormatter.format(item.amount)}) → ${item.suggestedCategory}"
-                                                },
-                                                onFailure = { err ->
-                                                    testFeedback = false to (err.message ?: "Alert ignored")
-                                                }
-                                            )
-                                        }
-                                    },
-                                    shape = CircleShape,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(48.dp)
-                                        .testTag("test_alert_submit_button")
-                                ) {
-                                    Text("Parse & Add to Review Queue")
-                                }
                             }
+
+                            PocketInputField(
+                                label = "Sender or bank app",
+                                value = testSourceTitle,
+                                onValueChange = {
+                                    testSourceTitle = it
+                                    testFeedback = null
+                                }
+                            )
+
+                            PocketInputField(
+                                label = "Notification or SMS text",
+                                value = testBodyText,
+                                onValueChange = {
+                                    testBodyText = it
+                                    testFeedback = null
+                                },
+                                singleLine = false,
+                                minLines = 3,
+                                maxLines = 5,
+                                inputTestTag = "test_alert_text_input"
+                            )
+
+                            testFeedback?.let { (isSuccess, msg) ->
+                                Text(
+                                    text = msg,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (isSuccess) colors.ink else colors.negative
+                                )
+                            }
+
+                            PrimaryPillButton(
+                                text = "Parse & add to queue",
+                                onClick = {
+                                    scope.launch {
+                                        val result = onTestAndQueue(testBodyText, testSourceTitle)
+                                        result.fold(
+                                            onSuccess = { item ->
+                                                val sign = if (item.type == TransactionType.INCOME) "+" else "−"
+                                                testFeedback = true to "Detected ${item.title} ($sign${LkrFormatter.format(item.amount)}) → ${item.suggestedCategory}"
+                                            },
+                                            onFailure = { err ->
+                                                testFeedback = false to (err.message ?: "Alert ignored")
+                                            }
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.testTag("test_alert_submit_button")
+                            )
                         }
                     }
                 }
@@ -678,223 +489,219 @@ fun AutoCaptureScreen(
 }
 
 @Composable
-private fun ToggleSettingItem(
-    icon: ImageVector,
+private fun MuseToggleRow(
     title: String,
     subtitle: String,
     checked: Boolean,
     tag: String,
     onCheckedChange: (Boolean) -> Unit
 ) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = SereneTheme.colors.surfaceContainerLowest,
-        modifier = Modifier.fillMaxWidth()
+    val colors = PocketTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                color = colors.ink
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.muted
+            )
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = colors.onPrimary,
+                checkedTrackColor = colors.primary,
+                uncheckedThumbColor = colors.surface,
+                uncheckedTrackColor = colors.surfaceMuted,
+                uncheckedBorderColor = Color.Transparent
+            ),
+            modifier = Modifier.testTag(tag)
+        )
+    }
+}
+
+@Composable
+private fun SourcePillChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    tag: String? = null
+) {
+    val colors = PocketTheme.colors
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = if (selected) colors.ink else colors.surfaceMuted,
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .then(if (tag != null) Modifier.testTag(tag) else Modifier)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(SereneTheme.colors.surfaceContainer),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Switch(
-                checked = checked,
-                onCheckedChange = onCheckedChange,
-                modifier = Modifier.testTag(tag)
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (selected) colors.bg else colors.muted,
+                maxLines = 1
             )
         }
     }
 }
 
 @Composable
-private fun CapturedAlertCard(
+private fun MuseCapturedAlertCard(
     item: CapturedTransactionEntity,
     onApprove: () -> Unit,
     onEdit: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val colors = PocketTheme.colors
     val isIncome = item.type == TransactionType.INCOME
-    val accentColor = if (isIncome) SereneTheme.colors.income else SereneTheme.colors.expense
+    val tileBg = if (isIncome) colors.positiveSoft else colors.surfaceMuted
+    val tileFg = if (isIncome) colors.positive else colors.ink
 
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = SereneTheme.colors.surfaceContainerLowest),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("captured_alert_card_${item.id}")
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+    PocketCard(modifier = Modifier.testTag("captured_alert_card_${item.id}")) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(tileBg),
+                contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (isIncome) SereneTheme.colors.incomeContainer
-                            else SereneTheme.colors.expenseContainer
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (isIncome) Icons.Outlined.ArrowDownward else Icons.Outlined.ArrowUpward,
-                        contentDescription = null,
-                        tint = accentColor,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = item.title,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "${item.sourceLabel} • ${DateFormatters.formatTime(item.timestamp)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                Text(
-                    text = LkrFormatter.formatSigned(item.amount, isIncome = isIncome),
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = accentColor
+                Icon(
+                    imageVector = if (isIncome) Icons.Outlined.ArrowDownward else Icons.Outlined.ArrowUpward,
+                    contentDescription = null,
+                    tint = tileFg,
+                    modifier = Modifier.size(22.dp)
                 )
             }
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Surface(
-                    shape = CircleShape,
-                    color = SereneTheme.colors.primaryFixed.copy(alpha = 0.7f)
-                ) {
-                    Text(
-                        text = item.suggestedCategory,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = SereneTheme.colors.onPrimaryFixed,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
-                Surface(
-                    shape = CircleShape,
-                    color = SereneTheme.colors.surfaceContainerHigh
-                ) {
-                    Text(
-                        text = item.paymentMethod,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
-            }
-
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = SereneTheme.colors.surfaceContainerLow,
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = item.rawText,
+                    text = item.title,
+                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                    color = colors.ink,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${item.sourceLabel} · ${DateFormatters.formatTime(item.timestamp)}",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(10.dp)
+                    color = colors.muted
                 )
             }
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = LkrFormatter.formatMuseSigned(item.amount, isIncome = isIncome),
+                style = MaterialTheme.typography.labelLarge,
+                color = if (isIncome) colors.positive else colors.ink
+            )
+        }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Surface(shape = CircleShape, color = colors.primarySoft) {
+                Text(
+                    text = item.suggestedCategory,
+                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp),
+                    color = colors.primary,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+            Surface(shape = CircleShape, color = colors.surfaceMuted) {
+                Text(
+                    text = item.paymentMethod,
+                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp),
+                    color = colors.muted,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = colors.surfaceMuted,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = item.rawText,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.muted,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(12.dp)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Button(
+                onClick = onApprove,
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.primary,
+                    contentColor = colors.onPrimary
+                ),
+                elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("approve_captured_${item.id}")
             ) {
-                Button(
-                    onClick = onApprove,
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("approve_captured_${item.id}")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Check,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Approve")
-                }
+                Text("Approve", style = MaterialTheme.typography.labelLarge)
+            }
 
-                OutlinedButton(
-                    onClick = onEdit,
-                    shape = CircleShape,
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("edit_captured_${item.id}")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Edit,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Edit")
-                }
+            Button(
+                onClick = onEdit,
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.surfaceMuted,
+                    contentColor = colors.ink
+                ),
+                elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("edit_captured_${item.id}")
+            ) {
+                Text("Edit", style = MaterialTheme.typography.labelLarge)
+            }
 
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.testTag("dismiss_captured_${item.id}")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Close,
-                        contentDescription = "Dismiss alert",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("dismiss_captured_${item.id}")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Close,
+                    contentDescription = "Dismiss alert",
+                    tint = colors.muted
+                )
             }
         }
     }

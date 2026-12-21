@@ -2,7 +2,6 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.net.Uri
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,6 +13,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,31 +25,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
-import androidx.compose.material.icons.outlined.AccountBalanceWallet
-import androidx.compose.material.icons.outlined.AddCircle
-import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Flag
-import androidx.compose.material.icons.outlined.HourglassTop
-import androidx.compose.material.icons.outlined.Lightbulb
-import androidx.compose.material.icons.outlined.Savings
-import androidx.compose.material.icons.outlined.ShoppingBag
-import androidx.compose.material.icons.outlined.Verified
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,22 +46,27 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.example.data.local.SavingsGoalEntity
-import com.example.ui.theme.SereneTheme
+import com.example.ui.components.PocketInputField
+import com.example.ui.theme.BudgetProgress
+import com.example.ui.theme.PocketCard
+import com.example.ui.theme.PocketInsetDivider
+import com.example.ui.theme.PocketSectionLabel
+import com.example.ui.theme.PocketTheme
+import com.example.ui.theme.PrimaryPillButton
 import com.example.util.ImageStorageHelper
 import com.example.util.LkrFormatter
 
@@ -87,6 +81,7 @@ fun GoalsScreen(
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = PocketTheme.colors
     val context = LocalContext.current
     val activeGoals = remember(goals) { goals.filter { !it.isPurchased } }
     val purchasedGoals = remember(goals) { goals.filter { it.isPurchased } }
@@ -101,257 +96,182 @@ fun GoalsScreen(
     var goalToDelete by remember { mutableStateOf<SavingsGoalEntity?>(null) }
 
     Box(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .background(colors.bg),
         contentAlignment = Alignment.TopCenter
     ) {
         LazyColumn(
             modifier = Modifier
                 .widthIn(max = 600.dp)
                 .fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 104.dp),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Summary Banner
+            // Flat Wishlist Summary Card
             item {
-                val glowColor = SereneTheme.colors.primaryFixed.copy(alpha = 0.25f)
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = SereneTheme.colors.surfaceContainerLow),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        Canvas(modifier = Modifier.matchParentSize()) {
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(glowColor, Color.Transparent),
-                                    center = Offset(size.width * 0.9f, size.height * 0.85f),
-                                    radius = size.width * 0.4f
-                                ),
-                                radius = size.width * 0.4f,
-                                center = Offset(size.width * 0.9f, size.height * 0.85f)
-                            )
-                        }
-
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                PocketCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "TOTAL WISHLIST",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.muted
+                        )
+                        if (readyCount > 0) {
+                            Surface(
+                                shape = CircleShape,
+                                color = colors.positiveSoft
                             ) {
-                                Surface(
-                                    color = SereneTheme.colors.surfaceContainerHigh,
-                                    shape = CircleShape
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.BookmarkBorder,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                        Text(
-                                            text = "Wishlist Tracker",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                }
-
                                 Text(
-                                    text = "${activeGoals.size} Planned Purchase${if (activeGoals.size == 1) "" else "s"}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    text = "$readyCount ready",
+                                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp),
+                                    color = colors.positive,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                 )
-                            }
-
-                            Column {
-                                Text(
-                                    text = "Things I want to buy",
-                                    style = MaterialTheme.typography.headlineSmall,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "Track items and know when your bank balance can afford them",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 6.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.Bottom
-                            ) {
-                                Column {
-                                    Text(
-                                        text = "TOTAL WISHLIST VALUE",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Text(
-                                        text = LkrFormatter.format(totalWishlistValue),
-                                        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.AccountBalanceWallet,
-                                        contentDescription = null,
-                                        tint = SereneTheme.colors.income,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = "$readyCount Ready to Buy",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = SereneTheme.colors.income
-                                    )
-                                }
                             }
                         }
                     }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    Text(
+                        text = LkrFormatter.format(totalWishlistValue),
+                        style = MaterialTheme.typography.displaySmall,
+                        color = colors.ink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    Text(
+                        text = when (activeGoals.size) {
+                            0 -> "No active goals yet"
+                            1 -> "1 item planned against your balance"
+                            else -> "${activeGoals.size} items planned against your balance"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.muted
+                    )
                 }
             }
 
-            // Wishlist Cards
-            items(activeGoals, key = { it.id }) { goal ->
-                GoalWishlistCard(
-                    goal = goal,
-                    bankBalance = bankBalance,
-                    onEdit = { onEditGoal(goal.id) },
-                    onDelete = { goalToDelete = goal },
-                    onOpenLink = {
-                        val rawUrl = goal.storeUrl.trim()
-                        if (rawUrl.isEmpty()) {
-                            onShowMessage("No store link saved for this goal")
-                        } else {
-                            val formattedUrl = if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://")) {
-                                rawUrl
-                            } else {
-                                "https://$rawUrl"
-                            }
-                            runCatching {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(formattedUrl)))
-                            }.onFailure {
-                                onShowMessage("Could not open link")
-                            }
+            if (activeGoals.isEmpty()) {
+                item {
+                    PocketCard(
+                        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 32.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Nothing on your wishlist yet.",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = colors.ink,
+                                textAlign = TextAlign.Center
+                            )
+                            Text(
+                                text = "Tap the bar below to save something you want to buy.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.muted,
+                                textAlign = TextAlign.Center
+                            )
                         }
-                    },
-                    onBoughtClick = { goalToBuy = goal },
-                    onAllocateClick = { goalToAllocate = goal }
-                )
+                    }
+                }
+            } else {
+                items(activeGoals, key = { it.id }) { goal ->
+                    GoalWishlistCard(
+                        goal = goal,
+                        bankBalance = bankBalance,
+                        onEdit = { onEditGoal(goal.id) },
+                        onDelete = { goalToDelete = goal },
+                        onOpenLink = {
+                            val rawUrl = goal.storeUrl.trim()
+                            if (rawUrl.isEmpty()) {
+                                onShowMessage("No store link saved for this goal")
+                            } else {
+                                val formattedUrl = if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://")) {
+                                    rawUrl
+                                } else {
+                                    "https://$rawUrl"
+                                }
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(formattedUrl)))
+                                }.onFailure {
+                                    onShowMessage("Could not open link")
+                                }
+                            }
+                        },
+                        onBoughtClick = { goalToBuy = goal },
+                        onAllocateClick = { goalToAllocate = goal }
+                    )
+                }
             }
 
             if (purchasedGoals.isNotEmpty()) {
                 item {
-                    Text(
-                        text = "PURCHASED (${purchasedGoals.size})",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
-                    )
-                }
-                items(purchasedGoals, key = { "purchased_${it.id}" }) { goal ->
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = SereneTheme.colors.surfaceContainerLowest,
-                        shadowElevation = 1.dp,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PocketSectionLabel(text = "Purchased · ${purchasedGoals.size}")
+                        PocketCard(
+                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp)
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.CheckCircle,
-                                    contentDescription = null,
-                                    tint = SereneTheme.colors.income
-                                )
-                                Column {
-                                    Text(
-                                        text = goal.name,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = "Purchased • ${LkrFormatter.format(goal.targetAmount)}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                            purchasedGoals.forEachIndexed { idx, goal ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 60.dp)
+                                        .padding(vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.CheckCircle,
+                                            contentDescription = null,
+                                            tint = colors.positive,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                        Column {
+                                            Text(
+                                                text = goal.name,
+                                                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                                                color = colors.ink,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = LkrFormatter.format(goal.targetAmount),
+                                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                                color = colors.muted
+                                            )
+                                        }
+                                    }
+                                    TextButton(
+                                        onClick = { goalToDelete = goal },
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        Text(
+                                            text = "Remove",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = colors.negative
+                                        )
+                                    }
+                                }
+                                if (idx < purchasedGoals.lastIndex) {
+                                    PocketInsetDivider(startIndent = 34.dp)
                                 }
                             }
-                            TextButton(onClick = { goalToDelete = goal }) {
-                                Text("Remove", color = MaterialTheme.colorScheme.error)
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Bottom Helper Card
-            item {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = SereneTheme.colors.surfaceContainerLow,
-                    shadowElevation = 1.dp,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(SereneTheme.colors.surfaceContainerHigh),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Lightbulb,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Have something else in mind?",
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "Tap + to add any product link or price target to your wishlist.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                         }
                     }
                 }
@@ -373,56 +293,101 @@ fun GoalsScreen(
 
     if (goalToBuy != null) {
         val g = goalToBuy!!
-        AlertDialog(
-            onDismissRequest = { goalToBuy = null },
-            title = { Text("Mark as Purchased?") },
-            text = {
-                Text(
-                    "Record an expense of ${LkrFormatter.format(g.targetAmount)} for \"${g.name}\" and deduct it from your bank balance?"
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        onMarkBought(g)
-                        onShowMessage("Purchased ${g.name}!")
-                        goalToBuy = null
-                    }
+        Dialog(onDismissRequest = { goalToBuy = null }) {
+            Surface(
+                shape = RoundedCornerShape(26.dp),
+                color = colors.surface,
+                shadowElevation = 8.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(22.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text("Confirm Purchase")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { goalToBuy = null }) {
-                    Text("Cancel")
+                    Text(
+                        text = "Mark as bought?",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = colors.ink
+                    )
+                    Text(
+                        text = "Record an expense of ${LkrFormatter.format(g.targetAmount)} for \"${g.name}\" and deduct it from your balance.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.muted
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    PrimaryPillButton(
+                        text = "Confirm purchase",
+                        onClick = {
+                            onMarkBought(g)
+                            onShowMessage("Purchased ${g.name}!")
+                            goalToBuy = null
+                        }
+                    )
+                    TextButton(
+                        onClick = { goalToBuy = null },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Text("Cancel", color = colors.muted, style = MaterialTheme.typography.labelLarge)
+                    }
                 }
             }
-        )
+        }
     }
 
     if (goalToDelete != null) {
         val g = goalToDelete!!
-        AlertDialog(
-            onDismissRequest = { goalToDelete = null },
-            title = { Text("Delete Goal?") },
-            text = { Text("Remove \"${g.name}\" from your wishlist?") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        onDeleteGoal(g)
-                        goalToDelete = null
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+        Dialog(onDismissRequest = { goalToDelete = null }) {
+            Surface(
+                shape = RoundedCornerShape(26.dp),
+                color = colors.surface,
+                shadowElevation = 8.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(22.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text("Delete")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { goalToDelete = null }) {
-                    Text("Cancel")
+                    Text(
+                        text = "Delete goal?",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = colors.ink
+                    )
+                    Text(
+                        text = "Remove \"${g.name}\" from your wishlist?",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.muted
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Button(
+                        onClick = {
+                            onDeleteGoal(g)
+                            goalToDelete = null
+                        },
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.negative,
+                            contentColor = colors.onNegative
+                        ),
+                        elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                    ) {
+                        Text("Delete", style = MaterialTheme.typography.labelLarge)
+                    }
+                    TextButton(
+                        onClick = { goalToDelete = null },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Text("Cancel", color = colors.muted, style = MaterialTheme.typography.labelLarge)
+                    }
                 }
             }
-        )
+        }
     }
 }
 
@@ -436,29 +401,31 @@ private fun GoalWishlistCard(
     onBoughtClick: () -> Unit,
     onAllocateClick: () -> Unit
 ) {
+    val colors = PocketTheme.colors
+    val context = LocalContext.current
     val effectiveAmount = (bankBalance + goal.allocatedAmount).coerceAtMost(goal.targetAmount)
-    val progress = if (goal.targetAmount > 0) (effectiveAmount / goal.targetAmount).toFloat().coerceIn(0f, 1f) else 0f
-    val pctInt = (progress * 100).toInt()
-    val isReady = progress >= 1f
+    val fraction = if (goal.targetAmount > 0.0) {
+        (effectiveAmount / goal.targetAmount).toFloat().coerceIn(0f, 1f)
+    } else 0f
+    val isReady = fraction >= 1f
     val remaining = (goal.targetAmount - effectiveAmount).coerceAtLeast(0.0)
 
     Card(
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = SereneTheme.colors.surfaceContainerLowest),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        shape = RoundedCornerShape(26.dp),
+        colors = CardDefaults.cardColors(containerColor = colors.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("goal_card_${goal.id}")
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Cover image + badges + Edit/Delete buttons
+            // Cover photo with flat pill badges
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(1.79f)
-                    .background(SereneTheme.colors.surfaceContainer)
+                    .aspectRatio(1.85f)
+                    .background(colors.surfaceMuted)
             ) {
-                val context = LocalContext.current
                 if (!goal.imageUri.isNullOrBlank()) {
                     SubcomposeAsyncImage(
                         model = ImageRequest.Builder(context)
@@ -476,92 +443,78 @@ private fun GoalWishlistCard(
                     GoalImagePlaceholder(goalName = goal.name)
                 }
 
-                // Top-left status badge
+                // Status pill top-left
                 Surface(
-                    color = if (isReady) {
-                        SereneTheme.colors.incomeContainer
-                    } else {
-                        SereneTheme.colors.surfaceContainerLowest.copy(alpha = 0.92f)
-                    },
                     shape = CircleShape,
-                    shadowElevation = 2.dp,
+                    color = if (isReady) colors.positiveSoft else colors.surface.copy(alpha = 0.94f),
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(12.dp)
+                        .padding(14.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (isReady) Icons.Outlined.Verified else Icons.Outlined.HourglassTop,
-                            contentDescription = null,
-                            tint = if (isReady) SereneTheme.colors.onIncomeContainer else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = if (isReady) "Ready to Buy" else "$pctInt% Funded",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (isReady) SereneTheme.colors.onIncomeContainer else MaterialTheme.colorScheme.onSurface
-                        )
-                    }
+                    Text(
+                        text = if (isReady) "Ready to buy" else "${(fraction * 100).toInt()}% funded",
+                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp),
+                        color = if (isReady) colors.positive else colors.ink,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
                 }
 
-                // Top-right edit & delete actions
+                // Edit & delete icon buttons top-right with 48dp touch targets
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        .padding(8.dp)
                 ) {
-                    Surface(
+                    IconButton(
                         onClick = onEdit,
-                        shape = CircleShape,
-                        color = SereneTheme.colors.surfaceContainerLowest.copy(alpha = 0.92f),
-                        shadowElevation = 2.dp,
                         modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .size(36.dp)
+                            .size(48.dp)
                             .testTag("edit_goal_${goal.id}")
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Outlined.Edit,
-                                contentDescription = "Edit goal",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
+                        Surface(
+                            shape = CircleShape,
+                            color = colors.surface.copy(alpha = 0.94f),
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Edit,
+                                    contentDescription = "Edit goal",
+                                    tint = colors.ink,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
 
-                    Surface(
+                    IconButton(
                         onClick = onDelete,
-                        shape = CircleShape,
-                        color = SereneTheme.colors.surfaceContainerLowest.copy(alpha = 0.92f),
-                        shadowElevation = 2.dp,
                         modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .size(36.dp)
+                            .size(48.dp)
                             .testTag("delete_goal_${goal.id}")
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Outlined.Delete,
-                                contentDescription = "Delete goal",
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(18.dp)
-                            )
+                        Surface(
+                            shape = CircleShape,
+                            color = colors.surface.copy(alpha = 0.94f),
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Delete,
+                                    contentDescription = "Delete goal",
+                                    tint = colors.negative,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            // Content body
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(16.dp),
+                    .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
@@ -572,100 +525,68 @@ private fun GoalWishlistCard(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = goal.name,
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = colors.ink,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = goal.storeLabel.ifBlank { "Savings Goal" },
+                            text = goal.storeLabel.ifBlank { "Savings goal" },
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = colors.muted
                         )
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(10.dp))
                     Text(
                         text = LkrFormatter.format(goal.targetAmount),
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface
+                        style = MaterialTheme.typography.labelLarge,
+                        color = colors.ink
                     )
                 }
 
-                // Progress Track & Labels
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    LinearProgressIndicator(
-                        progress = { progress },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(8.dp)
-                            .clip(CircleShape),
-                        color = if (isReady) SereneTheme.colors.income else MaterialTheme.colorScheme.primaryContainer,
-                        trackColor = SereneTheme.colors.surfaceContainerHigh,
-                        strokeCap = StrokeCap.Round
+                    BudgetProgress(
+                        fraction = fraction,
+                        fillColor = if (isReady) colors.positive else colors.primary
                     )
-
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (isReady) Icons.Outlined.CheckCircle else Icons.Outlined.Savings,
-                                contentDescription = null,
-                                tint = if (isReady) SereneTheme.colors.income else MaterialTheme.colorScheme.tertiary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = if (isReady) {
-                                    "You can afford this now!"
-                                } else {
-                                    "Need ${LkrFormatter.format(remaining)} more"
-                                },
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontWeight = if (isReady) FontWeight.SemiBold else FontWeight.Medium
-                                ),
-                                color = if (isReady) SereneTheme.colors.income else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
                         Text(
                             text = if (isReady) {
-                                "100%"
+                                "You can afford this now"
                             } else {
-                                "${LkrFormatter.formatCompactK(effectiveAmount)} / ${LkrFormatter.formatCompactK(goal.targetAmount)}"
+                                "${LkrFormatter.formatCompactK(remaining)} left of ${LkrFormatter.formatCompactK(goal.targetAmount)}"
                             },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (isReady) colors.positive else colors.muted
                         )
+                        if (goal.allocatedAmount > 0.0) {
+                            Text(
+                                text = "${LkrFormatter.formatCompactK(goal.allocatedAmount)} reserved",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.muted
+                            )
+                        }
                     }
                 }
 
-                // Interactive CTA Row
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Button(
                         onClick = onOpenLink,
                         shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = if (isReady) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                SereneTheme.colors.surfaceContainerHigh
-                            },
-                            contentColor = if (isReady) {
-                                MaterialTheme.colorScheme.onPrimary
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            }
+                            containerColor = colors.surfaceMuted,
+                            contentColor = colors.ink
                         ),
+                        elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
                         modifier = Modifier
                             .weight(1f)
-                            .height(46.dp)
+                            .heightIn(min = 48.dp)
                     ) {
                         Text("Open link", style = MaterialTheme.typography.labelLarge)
                         Spacer(modifier = Modifier.width(6.dp))
@@ -681,40 +602,32 @@ private fun GoalWishlistCard(
                             onClick = onBoughtClick,
                             shape = CircleShape,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = SereneTheme.colors.surfaceContainerHigh,
-                                contentColor = MaterialTheme.colorScheme.primary
+                                containerColor = colors.primary,
+                                contentColor = colors.onPrimary
                             ),
+                            elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
                             modifier = Modifier
-                                .height(46.dp)
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
                                 .testTag("goal_bought_${goal.id}")
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.ShoppingBag,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Bought", style = MaterialTheme.typography.labelLarge)
+                            Text("Mark bought", style = MaterialTheme.typography.labelLarge)
                         }
                     } else {
                         Button(
                             onClick = onAllocateClick,
                             shape = CircleShape,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = SereneTheme.colors.primaryFixed,
-                                contentColor = SereneTheme.colors.onPrimaryFixed
+                                containerColor = colors.primary,
+                                contentColor = colors.onPrimary
                             ),
+                            elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
                             modifier = Modifier
-                                .height(46.dp)
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
                                 .testTag("goal_allocate_${goal.id}")
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.AddCircle,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Allocate", style = MaterialTheme.typography.labelLarge)
+                            Text("Reserve", style = MaterialTheme.typography.labelLarge)
                         }
                     }
                 }
@@ -728,38 +641,37 @@ private fun GoalImagePlaceholder(
     goalName: String,
     isUnavailable: Boolean = false
 ) {
+    val colors = PocketTheme.colors
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(SereneTheme.colors.surfaceContainerHigh),
+            .background(colors.surfaceMuted),
         contentAlignment = Alignment.Center
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(horizontal = 24.dp)
         ) {
             Icon(
                 imageVector = Icons.Outlined.Flag,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(36.dp)
+                tint = colors.muted,
+                modifier = Modifier.size(32.dp)
             )
             Text(
                 text = goalName,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                color = colors.muted,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 24.dp)
+                overflow = TextOverflow.Ellipsis
             )
             if (isUnavailable) {
                 Text(
-                    text = "Photo unavailable • Tap Edit to re-upload",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.error,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 24.dp)
+                    text = "Photo unavailable · tap edit to re-upload",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.negative,
+                    textAlign = TextAlign.Center
                 )
             }
         }
@@ -772,59 +684,82 @@ private fun AllocateGoalDialog(
     onDismiss: () -> Unit,
     onConfirm: (Double) -> Unit
 ) {
+    val colors = PocketTheme.colors
     var amountText by remember { mutableStateOf("10000") }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Allocate Funds to Goal") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    text = "Reserve savings specifically for \"${goal.name}\".",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                OutlinedTextField(
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(26.dp),
+            color = colors.surface,
+            shadowElevation = 8.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Reserve money",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = colors.ink
+                    )
+                    Text(
+                        text = "Set aside funds for \"${goal.name}\".",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.muted
+                    )
+                }
+
+                PocketInputField(
+                    label = "Amount (LKR)",
                     value = amountText,
                     onValueChange = { amountText = it.filter { c -> c.isDigit() || c == '.' } },
-                    label = { Text("Amount (LKR)") },
-                    prefix = { Text("LKR ") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.fillMaxWidth()
+                    prefix = "LKR",
+                    placeholder = "10000",
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
                 )
+
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(5000, 10000, 25000).forEach { preset ->
                         Surface(
                             onClick = { amountText = preset.toString() },
                             shape = CircleShape,
-                            color = SereneTheme.colors.surfaceContainerHigh
+                            color = colors.surfaceMuted,
+                            modifier = Modifier.heightIn(min = 48.dp)
                         ) {
-                            Text(
-                                text = "+${preset / 1000}k",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                            )
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 14.dp)
+                            ) {
+                                Text(
+                                    text = "+${preset / 1000}k",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = colors.ink
+                                )
+                            }
                         }
                     }
                 }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    val value = amountText.toDoubleOrNull() ?: 0.0
-                    if (value > 0.0) onConfirm(value)
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    PrimaryPillButton(
+                        text = "Reserve funds",
+                        onClick = {
+                            val value = amountText.toDoubleOrNull() ?: 0.0
+                            if (value > 0.0) onConfirm(value)
+                        }
+                    )
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Text("Cancel", color = colors.muted, style = MaterialTheme.typography.labelLarge)
+                    }
                 }
-            ) {
-                Text("Allocate")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
             }
         }
-    )
+    }
 }
