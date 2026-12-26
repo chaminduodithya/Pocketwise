@@ -6,6 +6,7 @@ import com.example.data.local.TransactionEntity
 import com.example.data.local.TransactionType
 import com.example.data.repository.FinanceRepository
 import com.example.util.BankNotificationParser
+import com.example.util.BnplCalculator
 import com.example.util.BudgetRuleHelper
 import com.example.util.DateFormatters
 import com.example.util.ImageStorageHelper
@@ -247,5 +248,65 @@ class ExampleUnitTest {
             allowSms = false
         )
         assertNull(smsBlocked)
+    }
+
+    @Test
+    fun `bnpl calculator splits into three exact installments with optional fee`() {
+        val even = BnplCalculator.splitIntoThree(9000.0)
+        assertEquals(3000.0, even.firstInstallment, 0.001)
+        assertEquals(3000.0, even.secondInstallment, 0.001)
+        assertEquals(3000.0, even.thirdInstallment, 0.001)
+        assertEquals(9000.0, even.totalAmount, 0.001)
+
+        val odd = BnplCalculator.splitIntoThree(1000.0)
+        assertEquals(333.34, odd.firstInstallment, 0.001)
+        assertEquals(333.33, odd.secondInstallment, 0.001)
+        assertEquals(333.33, odd.thirdInstallment, 0.001)
+        assertEquals(1000.0, odd.firstInstallment + odd.secondInstallment + odd.thirdInstallment, 0.001)
+
+        val withFee = BnplCalculator.splitIntoThree(10000.0, feeAmount = 1000.0)
+        assertEquals(11000.0, withFee.totalAmount, 0.001)
+        assertEquals(1000.0, withFee.feeAmount, 0.001)
+        assertEquals(3666.68, withFee.firstInstallment, 0.001)
+        assertEquals(3666.66, withFee.secondInstallment, 0.001)
+        assertEquals(3666.66, withFee.thirdInstallment, 0.001)
+
+        assertTrue(BnplCalculator.isBnplMethod("Koko"))
+        assertTrue(BnplCalculator.isBnplMethod("mintpay"))
+        assertFalse(BnplCalculator.isBnplMethod("Debit Card"))
+
+        val now = 1_766_230_000_000L
+        assertEquals(0, BnplCalculator.daysUntilDue(now, now))
+        assertEquals("Due today", BnplCalculator.formatDueLabel(now, now))
+        assertEquals("Due tomorrow", BnplCalculator.formatDueLabel(BnplCalculator.dueDatePlusDays(now, 1), now))
+        assertEquals("Due in 5 days", BnplCalculator.formatDueLabel(BnplCalculator.dueDatePlusDays(now, 5), now))
+        assertEquals("Overdue by 2 days", BnplCalculator.formatDueLabel(BnplCalculator.dueDatePlusDays(now, -2), now))
+    }
+
+    @Test
+    fun `bank notification parser detects Koko and Mintpay payments`() {
+        val now = 1_766_230_000_000L
+
+        val koko = BankNotificationParser.parse(
+            packageName = "com.koko.pay",
+            notificationTitle = "Koko",
+            notificationText = "Your Koko installment of LKR 3,333.33 paid for ODEL COLOMBO.",
+            timestamp = now
+        )
+        assertNotNull(koko)
+        assertEquals(3333.33, koko!!.amount, 0.001)
+        assertEquals("Koko", koko.paymentMethod)
+        assertEquals(TransactionType.EXPENSE, koko.type)
+
+        val mintpay = BankNotificationParser.parse(
+            packageName = "com.google.android.apps.messaging",
+            notificationTitle = "MINTPAY",
+            notificationText = "LKR 2,500.00 paid to Mintpay installment for DARAZ order.",
+            timestamp = now
+        )
+        assertNotNull(mintpay)
+        assertEquals(2500.0, mintpay!!.amount, 0.001)
+        assertEquals("Mintpay", mintpay.paymentMethod)
+        assertEquals(TransactionType.EXPENSE, mintpay.type)
     }
 }

@@ -7,6 +7,7 @@ import com.example.data.local.AppDatabase
 import com.example.data.local.BudgetBucket
 import com.example.data.local.CapturedTransactionEntity
 import com.example.data.local.CategoryEntity
+import com.example.data.local.InstallmentEntity
 import com.example.data.local.SavingsGoalEntity
 import com.example.data.local.TransactionEntity
 import com.example.data.local.TransactionType
@@ -15,6 +16,7 @@ import com.example.data.preferences.UserPrefs
 import com.example.data.repository.FinanceRepository
 import com.example.ui.theme.ThemeMode
 import com.example.util.BackupAndExportManager
+import com.example.util.BnplCalculator
 import com.example.util.BudgetRuleHelper
 import com.example.util.CategoryIcons
 import com.example.util.DateFormatters
@@ -72,6 +74,9 @@ data class HomeUiState(
     val insightHeadline: String = "Keep tracking daily expenses!",
     val insightSubtitle: String = "Every LKR saved brings your goals closer.",
     val pendingCapturedCount: Int = 0,
+    val upcomingInstallments: List<InstallmentEntity> = emptyList(),
+    val totalPendingInstallmentAmount: Double = 0.0,
+    val urgentInstallment: InstallmentEntity? = null,
     val isLoaded: Boolean = false
 )
 
@@ -127,6 +132,9 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
     val capturedTransactions: StateFlow<List<CapturedTransactionEntity>> = repository.capturedTransactions
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val pendingInstallments: StateFlow<List<InstallmentEntity>> = repository.pendingInstallments
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     private val _activityFilter = MutableStateFlow(
         ActivityFilterState(selectedMonth = currentMonthKey())
     )
@@ -136,12 +144,17 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
     val insightsMonth: StateFlow<MonthYearKey> = _insightsMonth.asStateFlow()
 
     val homeUiState: StateFlow<HomeUiState> = combine(
-        userPrefs,
-        allTransactions,
-        allGoals,
-        allCategories,
-        capturedTransactions
-    ) { prefs, txs, goals, categories, captured ->
+        combine(userPrefs, allTransactions, allGoals, allCategories) { prefs, txs, goals, categories ->
+            HomeBaseData(prefs, txs, goals, categories)
+        },
+        capturedTransactions,
+        pendingInstallments
+    ) { base, captured, pendingPlans ->
+        val prefs = base.prefs
+        val txs = base.txs
+        val goals = base.goals
+        val categories = base.categories
+
         val curKey = currentMonthKey()
         val curTxs = txs.filter { txMonthKey(it.timestamp) == curKey }
         val curIncome = curTxs.filter { it.type == TransactionType.INCOME }.sumOf { it.amount }
@@ -182,6 +195,8 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
         val topGoal = activeGoals.firstOrNull { (prefs.bankBalance + it.allocatedAmount) >= it.targetAmount }
             ?: activeGoals.firstOrNull()
 
+        val urgent = pendingPlans.firstOrNull { BnplCalculator.daysUntilDue(it.dueDateMillis) <= 3 }
+
         HomeUiState(
             userPrefs = prefs,
             currentMonthIncome = curIncome,
@@ -192,9 +207,19 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
             insightHeadline = headline,
             insightSubtitle = subtitle,
             pendingCapturedCount = captured.size,
+            upcomingInstallments = pendingPlans,
+            totalPendingInstallmentAmount = pendingPlans.sumOf { it.amount },
+            urgentInstallment = urgent,
             isLoaded = true
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), HomeUiState())
+
+    private data class HomeBaseData(
+        val prefs: UserPrefs,
+        val txs: List<TransactionEntity>,
+        val goals: List<SavingsGoalEntity>,
+        val categories: List<CategoryEntity>
+    )
 
     val insightsUiState: StateFlow<InsightsUiState> = combine(
         _insightsMonth,
@@ -365,6 +390,46 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
     fun saveTransaction(transaction: TransactionEntity, onComplete: () -> Unit = {}) {
         viewModelScope.launch {
             repository.saveTransaction(transaction)
+            onComplete()
+        }
+    }
+
+    fun saveBnplPurchase(
+        title: String,
+        baseAmount: Double,
+        feeAmount: Double,
+        categoryName: String,
+        provider: String,
+        timestamp: Long,
+        receiptImageUri: String? = null,
+        notes: String = "",
+        onComplete: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            repository.saveBnplPurchase(
+                title = title,
+                baseAmount = baseAmount,
+                feeAmount = feeAmount,
+                categoryName = categoryName,
+                provider = provider,
+                timestamp = timestamp,
+                receiptImageUri = receiptImageUri,
+                notes = notes
+            )
+            onComplete()
+        }
+    }
+
+    fun markInstallmentPaid(installment: InstallmentEntity, onComplete: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.markInstallmentPaid(installment)
+            onComplete()
+        }
+    }
+
+    fun deleteInstallment(installment: InstallmentEntity, onComplete: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.deleteInstallment(installment)
             onComplete()
         }
     }

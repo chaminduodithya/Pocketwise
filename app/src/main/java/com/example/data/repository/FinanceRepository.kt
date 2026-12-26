@@ -6,6 +6,7 @@ import com.example.data.local.BudgetBucket
 import com.example.data.local.CapturedTransactionEntity
 import com.example.data.local.CategoryEntity
 import com.example.data.local.FinanceDao
+import com.example.data.local.InstallmentEntity
 import com.example.data.local.SavingsGoalEntity
 import com.example.data.local.TransactionEntity
 import com.example.data.local.TransactionType
@@ -14,11 +15,15 @@ import com.example.data.preferences.UserPrefs
 import com.example.ui.theme.ThemeMode
 import com.example.util.BackupPayload
 import com.example.util.BankNotificationParser
+import com.example.util.BnplCalculator
 import com.example.util.HotlinkedImages
 import com.example.util.ImageStorageHelper
+import com.example.util.LkrFormatter
 import com.example.widget.refreshPocketwiseWidgets
 import kotlinx.coroutines.flow.Flow
 import java.util.Calendar
+import java.util.UUID
+import kotlin.math.abs
 
 class FinanceRepository(
     private val dao: FinanceDao,
@@ -29,6 +34,8 @@ class FinanceRepository(
     val goals: Flow<List<SavingsGoalEntity>> = dao.observeGoals()
     val categories: Flow<List<CategoryEntity>> = dao.observeCategories()
     val capturedTransactions: Flow<List<CapturedTransactionEntity>> = dao.observeCapturedTransactions()
+    val installments: Flow<List<InstallmentEntity>> = dao.observeInstallments()
+    val pendingInstallments: Flow<List<InstallmentEntity>> = dao.observePendingInstallments()
     val userPrefs: Flow<UserPrefs> = prefsRepo.userPrefs
 
     suspend fun ensureSeeded() {
@@ -91,6 +98,17 @@ class FinanceRepository(
     }
 
     suspend fun approveCaptured(item: CapturedTransactionEntity) {
+        if (item.type == TransactionType.EXPENSE && BnplCalculator.isBnplMethod(item.paymentMethod)) {
+            val matched = dao.getPendingInstallmentsOnce().firstOrNull { pending ->
+                pending.provider.equals(item.paymentMethod, ignoreCase = true) &&
+                    abs(pending.amount - item.amount) <= 1.0
+            }
+            if (matched != null) {
+                markInstallmentPaid(matched, paidTimestamp = item.timestamp)
+                dao.deleteCapturedById(item.id)
+                return
+            }
+        }
         saveTransaction(
             TransactionEntity(
                 title = item.title,
@@ -103,6 +121,130 @@ class FinanceRepository(
             )
         )
         dao.deleteCapturedById(item.id)
+    }
+
+    suspend fun saveBnplPurchase(
+        title: String,
+        baseAmount: Double,
+        feeAmount: Double,
+        categoryName: String,
+        provider: String,
+        timestamp: Long,
+        receiptImageUri: String? = null,
+        notes: String = ""
+    ) {
+        val split = BnplCalculator.splitIntoThree(baseAmount, feeAmount)
+        val planId = UUID.randomUUID().toString()
+        val feeNote = if (split.feeAmount > 0.0) {
+            " · incl. ${LkrFormatter.format(split.feeAmount)} fee"
+        } else {
+            ""
+        }
+        val combinedNotes = buildString {
+            append("$provider 3-part plan (Total ${LkrFormatter.format(split.totalAmount)}$feeNote)")
+            if (notes.isNotBlank()) {
+                append("\n")
+                append(notes.trim())
+            }
+        }
+
+        val firstTx = TransactionEntity(
+            title = "$title (1/3)",
+            amount = split.firstInstallment,
+            type = TransactionType.EXPENSE,
+            categoryName = categoryName,
+            paymentMethod = provider,
+            timestamp = timestamp,
+            receiptImageUri = receiptImageUri,
+            notes = combinedNotes
+        )
+        val firstTxId = dao.insertTransaction(firstTx)
+        val delta = bankBalanceEffect(firstTx)
+        if (delta != 0.0) {
+            prefsRepo.adjustBankBalance(delta)
+        }
+
+        val firstInstallment = InstallmentEntity(
+            planId = planId,
+            provider = provider,
+            title = title,
+            categoryName = categoryName,
+            installmentNumber = 1,
+            totalInstallments = 3,
+            amount = split.firstInstallment,
+            totalPurchaseAmount = split.totalAmount,
+            feeAmount = split.feeAmount,
+            dueDateMillis = timestamp,
+            isPaid = true,
+            paidAtMillis = timestamp,
+            linkedTransactionId = firstTxId,
+            notes = combinedNotes
+        )
+        val secondInstallment = InstallmentEntity(
+            planId = planId,
+            provider = provider,
+            title = title,
+            categoryName = categoryName,
+            installmentNumber = 2,
+            totalInstallments = 3,
+            amount = split.secondInstallment,
+            totalPurchaseAmount = split.totalAmount,
+            feeAmount = split.feeAmount,
+            dueDateMillis = BnplCalculator.dueDatePlusDays(timestamp, BnplCalculator.DEFAULT_INTERVAL_DAYS),
+            isPaid = false,
+            notes = combinedNotes
+        )
+        val thirdInstallment = InstallmentEntity(
+            planId = planId,
+            provider = provider,
+            title = title,
+            categoryName = categoryName,
+            installmentNumber = 3,
+            totalInstallments = 3,
+            amount = split.thirdInstallment,
+            totalPurchaseAmount = split.totalAmount,
+            feeAmount = split.feeAmount,
+            dueDateMillis = BnplCalculator.dueDatePlusDays(timestamp, BnplCalculator.DEFAULT_INTERVAL_DAYS * 2),
+            isPaid = false,
+            notes = combinedNotes
+        )
+        dao.insertInstallments(listOf(firstInstallment, secondInstallment, thirdInstallment))
+        refreshWidget()
+    }
+
+    suspend fun markInstallmentPaid(
+        installment: InstallmentEntity,
+        paidTimestamp: Long = System.currentTimeMillis()
+    ) {
+        if (installment.isPaid) return
+        val tx = TransactionEntity(
+            title = "${installment.title} (${installment.installmentNumber}/${installment.totalInstallments})",
+            amount = installment.amount,
+            type = TransactionType.EXPENSE,
+            categoryName = installment.categoryName,
+            paymentMethod = installment.provider,
+            timestamp = paidTimestamp,
+            notes = installment.notes.ifBlank {
+                "${installment.provider} installment ${installment.installmentNumber}/${installment.totalInstallments}"
+            }
+        )
+        val txId = dao.insertTransaction(tx)
+        val delta = bankBalanceEffect(tx)
+        if (delta != 0.0) {
+            prefsRepo.adjustBankBalance(delta)
+        }
+        dao.updateInstallment(
+            installment.copy(
+                isPaid = true,
+                paidAtMillis = paidTimestamp,
+                linkedTransactionId = txId
+            )
+        )
+        refreshWidget()
+    }
+
+    suspend fun deleteInstallment(installment: InstallmentEntity) {
+        dao.deleteInstallmentById(installment.id)
     }
 
     suspend fun approveAllCaptured(items: List<CapturedTransactionEntity>) {

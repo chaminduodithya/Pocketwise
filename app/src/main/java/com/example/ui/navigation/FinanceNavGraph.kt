@@ -252,7 +252,17 @@ fun FinanceTrackerApp(
                                 navController.navigate("${Routes.ADD_TRANSACTION}?txId=$txId&defaultType=EXPENSE")
                             },
                             onInsightClick = { navigateToTab(Routes.INSIGHTS) },
-                            onPendingAlertsClick = { navController.navigate(Routes.AUTO_CAPTURE) }
+                            onPendingAlertsClick = { navController.navigate(Routes.AUTO_CAPTURE) },
+                            onMarkInstallmentPaid = { installment ->
+                                viewModel.markInstallmentPaid(installment) {
+                                    showToast("${installment.provider} ${installment.installmentNumber}/${installment.totalInstallments} marked paid")
+                                }
+                            },
+                            onDeleteInstallment = { installment ->
+                                viewModel.deleteInstallment(installment) {
+                                    showToast("Installment reminder removed")
+                                }
+                            }
                         )
                     }
 
@@ -366,6 +376,24 @@ fun FinanceTrackerApp(
                                             else -> "Transaction saved"
                                         }
                                     )
+                                }
+                            },
+                            onSaveBnpl = { title, baseAmount, feeAmount, categoryName, provider, timestamp, receiptImageUri, notes ->
+                                viewModel.saveBnplPurchase(
+                                    title = title,
+                                    baseAmount = baseAmount,
+                                    feeAmount = feeAmount,
+                                    categoryName = categoryName,
+                                    provider = provider,
+                                    timestamp = timestamp,
+                                    receiptImageUri = receiptImageUri,
+                                    notes = notes
+                                ) {
+                                    if (capturedId > 0L) {
+                                        viewModel.dismissCaptured(capturedId)
+                                    }
+                                    navController.popBackStack()
+                                    showToast("Split into 3 $provider installments")
                                 }
                             },
                             onDelete = { entity ->

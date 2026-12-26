@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,16 +36,18 @@ import androidx.compose.material.icons.outlined.AccountBalance
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.CalendarToday
+import androidx.compose.material.icons.outlined.ChevronLeft
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.CreditCard
+import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Receipt
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -52,7 +55,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -76,6 +78,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.example.data.local.CapturedTransactionEntity
@@ -88,15 +91,19 @@ import com.example.ui.theme.PocketCard
 import com.example.ui.theme.PocketInsetDivider
 import com.example.ui.theme.PocketTheme
 import com.example.ui.theme.PrimaryPillButton
+import com.example.util.BnplCalculator
 import com.example.util.CategoryIcons
 import com.example.util.DateFormatters
 import com.example.util.ImageStorageHelper
+import com.example.util.LkrFormatter
 import kotlinx.coroutines.launch
 import java.util.Calendar
 import java.util.Locale
 
 private val paymentMethodOptions = listOf(
     "Debit Card" to Icons.Outlined.CreditCard,
+    "Koko" to Icons.Outlined.DateRange,
+    "Mintpay" to Icons.Outlined.Schedule,
     "Cash" to Icons.Outlined.Payments,
     "Bank Transfer" to Icons.Outlined.AccountBalance,
     "LANKAQR" to Icons.Outlined.QrCodeScanner,
@@ -115,7 +122,17 @@ fun AddTransactionScreen(
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
     txId: Long = existingTransaction?.id ?: -1L,
-    prefilledCaptured: CapturedTransactionEntity? = null
+    prefilledCaptured: CapturedTransactionEntity? = null,
+    onSaveBnpl: (
+        title: String,
+        baseAmount: Double,
+        feeAmount: Double,
+        categoryName: String,
+        provider: String,
+        timestamp: Long,
+        receiptImageUri: String?,
+        notes: String
+    ) -> Unit = { _, _, _, _, _, _, _, _ -> }
 ) {
     val colors = PocketTheme.colors
     val isEdit = existingTransaction != null || txId > 0L
@@ -165,6 +182,10 @@ fun AddTransactionScreen(
     var receiptUri by rememberSaveable(txId, prefilledCaptured?.id ?: -1L) {
         mutableStateOf(existingTransaction?.receiptImageUri)
     }
+    var feeText by rememberSaveable(txId, prefilledCaptured?.id ?: -1L) {
+        mutableStateOf("")
+    }
+    val isBnplMode = !isEdit && !isIncome && BnplCalculator.isBnplMethod(selectedPaymentMethod)
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -386,13 +407,13 @@ fun AddTransactionScreen(
 
                         val isCashSelected = selectedPaymentMethod.equals("Cash", ignoreCase = true)
                         Text(
-                            text = if (isCashSelected) {
-                                "Cash · won't change $bankName balance"
-                            } else {
-                                "$bankName · $selectedPaymentMethod"
+                            text = when {
+                                isCashSelected -> "Cash · won't change $bankName balance"
+                                isBnplMode -> "$selectedPaymentMethod · 1/3 deducted today, 2 scheduled"
+                                else -> "$bankName · $selectedPaymentMethod"
                             },
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (isCashSelected) colors.primary else colors.muted,
+                            color = if (isCashSelected || isBnplMode) colors.primary else colors.muted,
                             textAlign = TextAlign.Center
                         )
                     }
@@ -647,6 +668,105 @@ fun AddTransactionScreen(
                     }
                 }
 
+                if (isBnplMode) {
+                    val baseAmount = amountText.replace(",", "").trim().toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+                    val feeAmount = feeText.replace(",", "").trim().toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+                    val split = remember(baseAmount, feeAmount) {
+                        BnplCalculator.splitIntoThree(baseAmount, feeAmount)
+                    }
+                    val due2 = remember(selectedTimestamp) {
+                        BnplCalculator.dueDatePlusDays(selectedTimestamp, BnplCalculator.DEFAULT_INTERVAL_DAYS)
+                    }
+                    val due3 = remember(selectedTimestamp) {
+                        BnplCalculator.dueDatePlusDays(selectedTimestamp, BnplCalculator.DEFAULT_INTERVAL_DAYS * 2)
+                    }
+
+                    PocketCard(
+                        contentPadding = PaddingValues(20.dp),
+                        modifier = Modifier.testTag("bnpl_preview_card")
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "$selectedPaymentMethod split (3 × 0%)",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = colors.ink
+                            )
+                            Text(
+                                text = "60 days",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.muted
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        PocketInputField(
+                            label = "Convenience fee / surcharge",
+                            value = feeText,
+                            onValueChange = { input ->
+                                val cleaned = input.filter { it.isDigit() || it == '.' }
+                                if (cleaned.count { it == '.' } <= 1) {
+                                    feeText = cleaned
+                                    validationError = null
+                                }
+                            },
+                            placeholder = "0.00",
+                            prefix = "LKR",
+                            optional = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            inputTestTag = "bnpl_fee_input"
+                        )
+
+                        Spacer(modifier = Modifier.height(14.dp))
+                        PocketInsetDivider(startIndent = 0.dp)
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        BnplScheduleRow(
+                            label = "1/3 · Due today",
+                            amount = split.firstInstallment,
+                            highlight = true
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        BnplScheduleRow(
+                            label = "2/3 · ${DateFormatters.formatMuseDay(due2)} (+30 days)",
+                            amount = split.secondInstallment,
+                            highlight = false
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        BnplScheduleRow(
+                            label = "3/3 · ${DateFormatters.formatMuseDay(due3)} (+60 days)",
+                            amount = split.thirdInstallment,
+                            highlight = false
+                        )
+
+                        if (feeAmount > 0.0) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            PocketInsetDivider(startIndent = 0.dp)
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Total with fee",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.muted
+                                )
+                                Text(
+                                    text = LkrFormatter.format(split.totalAmount),
+                                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                                    color = colors.ink
+                                )
+                            }
+                        }
+                    }
+                }
+
                 if (validationError != null) {
                     Text(
                         text = validationError!!,
@@ -671,6 +791,7 @@ fun AddTransactionScreen(
                     text = when {
                         isEdit -> "Save entry"
                         isIncome -> "Save income"
+                        isBnplMode -> "Pay 1/3 & schedule 2"
                         else -> "Save expense"
                     },
                     enabled = !isSavingReceipt && !isSavingTx,
@@ -680,27 +801,46 @@ fun AddTransactionScreen(
                             validationError = "Enter a valid amount greater than 0."
                             return@PrimaryPillButton
                         }
+                        val parsedFee = feeText.replace(",", "").trim().toDoubleOrNull() ?: 0.0
+                        if (parsedFee < 0.0) {
+                            validationError = "Fee cannot be negative."
+                            return@PrimaryPillButton
+                        }
                         isSavingTx = true
                         val finalTitle = titleText.trim().ifBlank { selectedCategory }
                         sessionCreatedUris
                             .filter { it != receiptUri }
                             .forEach { ImageStorageHelper.deleteOwnedImage(context, it) }
                         sessionCreatedUris.clear()
-                        onSave(
-                            TransactionEntity(
-                                id = existingTransaction?.id ?: if (txId > 0L) txId else 0L,
-                                title = finalTitle,
-                                amount = parsedAmount,
-                                type = txType,
-                                categoryName = selectedCategory,
-                                paymentMethod = selectedPaymentMethod,
-                                timestamp = selectedTimestamp,
-                                receiptImageUri = receiptUri,
-                                notes = existingTransaction?.notes
-                                    ?: prefilledCaptured?.let { "Auto-captured from ${it.sourceLabel}" }
-                                    ?: ""
+                        val notesValue = existingTransaction?.notes
+                            ?: prefilledCaptured?.let { "Auto-captured from ${it.sourceLabel}" }
+                            ?: ""
+                        if (isBnplMode) {
+                            onSaveBnpl(
+                                finalTitle,
+                                parsedAmount,
+                                parsedFee,
+                                selectedCategory,
+                                selectedPaymentMethod,
+                                selectedTimestamp,
+                                receiptUri,
+                                notesValue
                             )
-                        )
+                        } else {
+                            onSave(
+                                TransactionEntity(
+                                    id = existingTransaction?.id ?: if (txId > 0L) txId else 0L,
+                                    title = finalTitle,
+                                    amount = parsedAmount,
+                                    type = txType,
+                                    categoryName = selectedCategory,
+                                    paymentMethod = selectedPaymentMethod,
+                                    timestamp = selectedTimestamp,
+                                    receiptImageUri = receiptUri,
+                                    notes = notesValue
+                                )
+                            )
+                        }
                     },
                     modifier = Modifier.testTag("save_transaction_button")
                 )
@@ -738,34 +878,14 @@ fun AddTransactionScreen(
     }
 
     if (showDatePicker) {
-        val datePickerState = rememberDatePickerState(initialSelectedDateMillis = selectedTimestamp)
-        DatePickerDialog(
-            onDismissRequest = { showDatePicker = false },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        datePickerState.selectedDateMillis?.let { pickedUtcMillis ->
-                            val pickedCal = Calendar.getInstance().apply { timeInMillis = pickedUtcMillis }
-                            val currentCal = Calendar.getInstance().apply { timeInMillis = selectedTimestamp }
-                            currentCal.set(Calendar.YEAR, pickedCal.get(Calendar.YEAR))
-                            currentCal.set(Calendar.MONTH, pickedCal.get(Calendar.MONTH))
-                            currentCal.set(Calendar.DAY_OF_MONTH, pickedCal.get(Calendar.DAY_OF_MONTH))
-                            selectedTimestamp = currentCal.timeInMillis
-                        }
-                        showDatePicker = false
-                    }
-                ) {
-                    Text("OK")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDatePicker = false }) {
-                    Text("Cancel")
-                }
+        PocketwiseDatePickerDialog(
+            initialTimestamp = selectedTimestamp,
+            onDismiss = { showDatePicker = false },
+            onConfirm = { newTimestamp ->
+                selectedTimestamp = newTimestamp
+                showDatePicker = false
             }
-        ) {
-            DatePicker(state = datePickerState)
-        }
+        )
     }
 
     if (showDeleteConfirm && existingTransaction != null) {
@@ -819,5 +939,383 @@ fun AddTransactionScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PocketwiseDatePickerDialog(
+    initialTimestamp: Long,
+    onDismiss: () -> Unit,
+    onConfirm: (Long) -> Unit
+) {
+    val colors = PocketTheme.colors
+    val initialCal = remember(initialTimestamp) {
+        Calendar.getInstance().apply { timeInMillis = initialTimestamp }
+    }
+    val todayCal = remember { Calendar.getInstance() }
+    val todayYear = todayCal.get(Calendar.YEAR)
+    val todayMonth = todayCal.get(Calendar.MONTH)
+    val todayDay = todayCal.get(Calendar.DAY_OF_MONTH)
+
+    val yesterdayCal = remember {
+        Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }
+    }
+    val yestYear = yesterdayCal.get(Calendar.YEAR)
+    val yestMonth = yesterdayCal.get(Calendar.MONTH)
+    val yestDay = yesterdayCal.get(Calendar.DAY_OF_MONTH)
+
+    var selectedYear by remember(initialTimestamp) { mutableStateOf(initialCal.get(Calendar.YEAR)) }
+    var selectedMonth by remember(initialTimestamp) { mutableStateOf(initialCal.get(Calendar.MONTH)) }
+    var selectedDay by remember(initialTimestamp) { mutableStateOf(initialCal.get(Calendar.DAY_OF_MONTH)) }
+
+    var displayYear by remember(initialTimestamp) { mutableStateOf(selectedYear) }
+    var displayMonth by remember(initialTimestamp) { mutableStateOf(selectedMonth) }
+
+    val selectedPreviewMillis = remember(selectedYear, selectedMonth, selectedDay) {
+        Calendar.getInstance().apply {
+            set(Calendar.DAY_OF_MONTH, 1)
+            set(Calendar.YEAR, selectedYear)
+            set(Calendar.MONTH, selectedMonth)
+            set(Calendar.DAY_OF_MONTH, selectedDay)
+        }.timeInMillis
+    }
+
+    val isTodaySelected = selectedYear == todayYear && selectedMonth == todayMonth && selectedDay == todayDay
+    val isYesterdaySelected = selectedYear == yestYear && selectedMonth == yestMonth && selectedDay == yestDay
+
+    val firstOfMonth = remember(displayYear, displayMonth) {
+        Calendar.getInstance().apply {
+            set(Calendar.DAY_OF_MONTH, 1)
+            set(Calendar.YEAR, displayYear)
+            set(Calendar.MONTH, displayMonth)
+        }
+    }
+    val leadingEmptyCells = remember(firstOfMonth) {
+        firstOfMonth.get(Calendar.DAY_OF_WEEK) - Calendar.SUNDAY
+    }
+    val daysInMonth = remember(displayYear, displayMonth) {
+        DateFormatters.daysInMonth(displayYear, displayMonth)
+    }
+    val totalCells = remember(leadingEmptyCells, daysInMonth) {
+        val raw = leadingEmptyCells + daysInMonth
+        ((raw + 6) / 7) * 7
+    }
+    val weekCount = totalCells / 7
+    val weekdayLabels = remember { listOf("S", "M", "T", "W", "T", "F", "S") }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(26.dp),
+            color = colors.surface,
+            shadowElevation = 8.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .widthIn(max = 400.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 20.dp)
+            ) {
+                Text(
+                    text = "SELECT DATE",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.muted
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = DateFormatters.formatMuseDayGroupHeader(selectedPreviewMillis),
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = colors.ink,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Quick Today / Yesterday chips
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    QuickDateChip(
+                        label = "Today",
+                        selected = isTodaySelected,
+                        onClick = {
+                            selectedYear = todayYear
+                            selectedMonth = todayMonth
+                            selectedDay = todayDay
+                            displayYear = todayYear
+                            displayMonth = todayMonth
+                        }
+                    )
+                    QuickDateChip(
+                        label = "Yesterday",
+                        selected = isYesterdaySelected,
+                        onClick = {
+                            selectedYear = yestYear
+                            selectedMonth = yestMonth
+                            selectedDay = yestDay
+                            displayYear = yestYear
+                            displayMonth = yestMonth
+                        }
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+                PocketInsetDivider(startIndent = 0.dp)
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Month navigation header
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = {
+                            if (displayMonth == 0) {
+                                displayMonth = 11
+                                displayYear -= 1
+                            } else {
+                                displayMonth -= 1
+                            }
+                        },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("date_picker_prev_month")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.ChevronLeft,
+                            contentDescription = "Previous month",
+                            tint = colors.ink
+                        )
+                    }
+
+                    Text(
+                        text = DateFormatters.formatMonthYear(displayYear, displayMonth),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = colors.ink
+                    )
+
+                    IconButton(
+                        onClick = {
+                            if (displayMonth == 11) {
+                                displayMonth = 0
+                                displayYear += 1
+                            } else {
+                                displayMonth += 1
+                            }
+                        },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("date_picker_next_month")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.ChevronRight,
+                            contentDescription = "Next month",
+                            tint = colors.ink
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                // Weekday headers
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    weekdayLabels.forEach { dayLabel ->
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(28.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = dayLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.muted
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                // Calendar grid
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    for (week in 0 until weekCount) {
+                        Row(modifier = Modifier.fillMaxWidth()) {
+                            for (col in 0 until 7) {
+                                val cellIndex = week * 7 + col
+                                val dayNum = cellIndex - leadingEmptyCells + 1
+                                if (dayNum in 1..daysInMonth) {
+                                    val isSelected = displayYear == selectedYear &&
+                                        displayMonth == selectedMonth &&
+                                        dayNum == selectedDay
+                                    val isToday = displayYear == todayYear &&
+                                        displayMonth == todayMonth &&
+                                        dayNum == todayDay
+
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .clickable {
+                                                selectedYear = displayYear
+                                                selectedMonth = displayMonth
+                                                selectedDay = dayNum
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(38.dp)
+                                                .clip(CircleShape)
+                                                .background(if (isSelected) colors.primary else Color.Transparent)
+                                                .then(
+                                                    if (!isSelected && isToday) {
+                                                        Modifier.border(
+                                                            width = 1.5.dp,
+                                                            color = colors.primary,
+                                                            shape = CircleShape
+                                                        )
+                                                    } else {
+                                                        Modifier
+                                                    }
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = dayNum.toString(),
+                                                style = MaterialTheme.typography.labelMedium.copy(
+                                                    fontWeight = if (isSelected || isToday) FontWeight.SemiBold else FontWeight.Normal,
+                                                    fontFeatureSettings = "tnum"
+                                                ),
+                                                color = when {
+                                                    isSelected -> colors.onPrimary
+                                                    isToday -> colors.primary
+                                                    else -> colors.ink
+                                                }
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Spacer(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // Footer actions
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Text(
+                            text = "Cancel",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = colors.muted
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Button(
+                        onClick = {
+                            val resultCal = Calendar.getInstance().apply {
+                                timeInMillis = initialTimestamp
+                                set(Calendar.DAY_OF_MONTH, 1)
+                                set(Calendar.YEAR, selectedYear)
+                                set(Calendar.MONTH, selectedMonth)
+                                set(Calendar.DAY_OF_MONTH, selectedDay)
+                            }
+                            onConfirm(resultCal.timeInMillis)
+                        },
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.primary,
+                            contentColor = colors.onPrimary
+                        ),
+                        elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("date_picker_confirm_button")
+                    ) {
+                        Text("OK", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickDateChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val colors = PocketTheme.colors
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = if (selected) colors.primarySoft else colors.surfaceMuted,
+        modifier = Modifier.heightIn(min = 38.dp)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (selected) colors.primary else colors.ink
+            )
+        }
+    }
+}
+
+@Composable
+private fun BnplScheduleRow(
+    label: String,
+    amount: Double,
+    highlight: Boolean
+) {
+    val colors = PocketTheme.colors
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontWeight = if (highlight) FontWeight.SemiBold else FontWeight.Normal
+            ),
+            color = if (highlight) colors.ink else colors.muted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Text(
+            text = LkrFormatter.format(amount),
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontWeight = if (highlight) FontWeight.SemiBold else FontWeight.Medium,
+                fontFeatureSettings = "tnum"
+            ),
+            color = if (highlight) colors.primary else colors.ink
+        )
     }
 }

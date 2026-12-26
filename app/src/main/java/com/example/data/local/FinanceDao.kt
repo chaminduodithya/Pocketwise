@@ -131,4 +131,32 @@ interface FinanceDao {
         timestamp: Long,
         windowMs: Long = 120_000L
     ): Int
+
+    // BNPL Installments (Koko & Mintpay)
+    @Query("SELECT * FROM installments ORDER BY isPaid ASC, dueDateMillis ASC")
+    fun observeInstallments(): Flow<List<InstallmentEntity>>
+
+    @Query("SELECT * FROM installments WHERE isPaid = 0 ORDER BY dueDateMillis ASC")
+    fun observePendingInstallments(): Flow<List<InstallmentEntity>>
+
+    @Query("SELECT * FROM installments WHERE isPaid = 0 ORDER BY dueDateMillis ASC")
+    suspend fun getPendingInstallmentsOnce(): List<InstallmentEntity>
+
+    @Query("SELECT * FROM installments WHERE id = :id LIMIT 1")
+    suspend fun getInstallmentById(id: Long): InstallmentEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertInstallment(installment: InstallmentEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertInstallments(installments: List<InstallmentEntity>)
+
+    @Update
+    suspend fun updateInstallment(installment: InstallmentEntity)
+
+    @Query("DELETE FROM installments WHERE id = :id")
+    suspend fun deleteInstallmentById(id: Long)
+
+    @Query("DELETE FROM installments")
+    suspend fun clearInstallments()
 }

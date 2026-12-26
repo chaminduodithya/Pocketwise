@@ -112,6 +112,8 @@ object BankNotificationParser {
         "ezcash" to "eZ Cash",
         "mcash" to "mCash",
         "helapay" to "HelaPay",
+        "koko" to "Koko",
+        "mintpay" to "Mintpay",
         "lankaqr" to "LANKAQR"
     )
 
@@ -264,7 +266,8 @@ object BankNotificationParser {
         val resolvedSourceType = when {
             pkgSourceType != NotificationSourceType.OTHER -> pkgSourceType
             textMatchedHint != null && (textMatchedHint == "FriMi" || textMatchedHint == "Dialog Genie" ||
-                textMatchedHint == "eZ Cash" || textMatchedHint == "mCash" || textMatchedHint == "HelaPay") ->
+                textMatchedHint == "eZ Cash" || textMatchedHint == "mCash" || textMatchedHint == "HelaPay" ||
+                textMatchedHint == "Koko" || textMatchedHint == "Mintpay") ->
                 NotificationSourceType.WALLET
             textMatchedHint != null -> NotificationSourceType.BANK_APP
             else -> NotificationSourceType.OTHER
@@ -389,6 +392,8 @@ object BankNotificationParser {
         sourceType: NotificationSourceType
     ): String {
         return when {
+            lowerText.contains("koko") -> "Koko"
+            lowerText.contains("mintpay") || lowerText.contains("mint pay") -> "Mintpay"
             lowerText.contains("lankaqr") || lowerText.contains("qr payment") || lowerText.contains(" qr ") ->
                 "LANKAQR"
             lowerText.contains("atm") || lowerText.contains("cash withdrawal") ->

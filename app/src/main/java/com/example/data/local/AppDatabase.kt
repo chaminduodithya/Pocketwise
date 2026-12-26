@@ -13,9 +13,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         TransactionEntity::class,
         SavingsGoalEntity::class,
         CategoryEntity::class,
-        CapturedTransactionEntity::class
+        CapturedTransactionEntity::class,
+        InstallmentEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -63,6 +64,32 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `installments` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `planId` TEXT NOT NULL,
+                        `provider` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `categoryName` TEXT NOT NULL,
+                        `installmentNumber` INTEGER NOT NULL,
+                        `totalInstallments` INTEGER NOT NULL,
+                        `amount` REAL NOT NULL,
+                        `totalPurchaseAmount` REAL NOT NULL,
+                        `feeAmount` REAL NOT NULL,
+                        `dueDateMillis` INTEGER NOT NULL,
+                        `isPaid` INTEGER NOT NULL,
+                        `paidAtMillis` INTEGER,
+                        `linkedTransactionId` INTEGER,
+                        `notes` TEXT NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -70,7 +97,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "finance_tracker.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }

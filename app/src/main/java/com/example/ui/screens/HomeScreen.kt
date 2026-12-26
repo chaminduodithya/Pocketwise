@@ -20,14 +20,23 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,9 +47,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.example.data.local.CategoryEntity
+import com.example.data.local.InstallmentEntity
 import com.example.data.local.SavingsGoalEntity
 import com.example.data.local.TransactionEntity
 import com.example.data.local.TransactionType
@@ -52,6 +63,7 @@ import com.example.ui.theme.PocketInsetDivider
 import com.example.ui.theme.PocketTheme
 import com.example.ui.theme.TransactionRow
 import com.example.ui.viewmodel.HomeUiState
+import com.example.util.BnplCalculator
 import com.example.util.BucketSummary
 import com.example.util.CategoryIcons
 import com.example.util.DateFormatters
@@ -71,9 +83,12 @@ fun HomeScreen(
     onTransactionClick: (Long) -> Unit,
     onInsightClick: () -> Unit,
     onPendingAlertsClick: () -> Unit = {},
+    onMarkInstallmentPaid: (InstallmentEntity) -> Unit = {},
+    onDeleteInstallment: (InstallmentEntity) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val colors = PocketTheme.colors
+    var selectedInstallment by remember { mutableStateOf<InstallmentEntity?>(null) }
     val categoryIconMap = remember(categories) {
         categories.associate { it.name.lowercase(Locale.US) to it.iconKey }
     }
@@ -110,7 +125,7 @@ fun HomeScreen(
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Single yellow AttentionBanner only when something genuinely needs review
+            // Single AttentionBanner only when something genuinely needs review
             if (state.pendingCapturedCount > 0) {
                 item {
                     AttentionBanner(
@@ -118,6 +133,16 @@ fun HomeScreen(
                         buttonLabel = "Review",
                         onButtonClick = onPendingAlertsClick,
                         modifier = Modifier.testTag("home_pending_alerts_banner")
+                    )
+                }
+            } else if (state.urgentInstallment != null) {
+                val urgent = state.urgentInstallment
+                item {
+                    AttentionBanner(
+                        text = "${urgent.provider} ${urgent.installmentNumber}/${urgent.totalInstallments} · ${urgent.title} (${BnplCalculator.formatDueLabel(urgent.dueDateMillis).lowercase(Locale.US)})",
+                        buttonLabel = "Pay",
+                        onButtonClick = { selectedInstallment = urgent },
+                        modifier = Modifier.testTag("home_urgent_installment_banner")
                     )
                 }
             } else if (overspentNeeds || overspentWants) {
@@ -165,7 +190,18 @@ fun HomeScreen(
                 )
             }
 
-            // 4. Top Savings Goal Card
+            // 4. Upcoming Koko / Mintpay Installments (shown only when pending plans exist)
+            if (state.upcomingInstallments.isNotEmpty()) {
+                item {
+                    UpcomingInstallmentsCard(
+                        installments = state.upcomingInstallments,
+                        totalPending = state.totalPendingInstallmentAmount,
+                        onPayClick = { selectedInstallment = it }
+                    )
+                }
+            }
+
+            // 5. Top Savings Goal Card
             if (state.topGoal != null) {
                 item {
                     TopGoalCard(
@@ -176,7 +212,7 @@ fun HomeScreen(
                 }
             }
 
-            // 5. Recent Activity Card
+            // 6. Recent Activity Card
             item {
                 RecentActivityCard(
                     transactions = state.recentTransactions.take(5),
@@ -184,6 +220,90 @@ fun HomeScreen(
                     onSeeAllClick = onSeeAllActivityClick,
                     onTransactionClick = onTransactionClick
                 )
+            }
+        }
+    }
+
+    val activeInstallment = selectedInstallment
+    if (activeInstallment != null) {
+        Dialog(onDismissRequest = { selectedInstallment = null }) {
+            Surface(
+                shape = RoundedCornerShape(26.dp),
+                color = colors.surface,
+                shadowElevation = 8.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(22.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "${activeInstallment.provider} ${activeInstallment.installmentNumber}/${activeInstallment.totalInstallments}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.muted
+                    )
+                    Text(
+                        text = activeInstallment.title,
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = colors.ink,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${LkrFormatter.format(activeInstallment.amount)} · ${BnplCalculator.formatDueLabel(activeInstallment.dueDateMillis)}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (BnplCalculator.daysUntilDue(activeInstallment.dueDateMillis) < 0) colors.negative else colors.muted
+                    )
+                    Text(
+                        text = "Marking paid records this expense today and deducts it from your bank balance.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.muted
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Button(
+                        onClick = {
+                            val item = activeInstallment
+                            selectedInstallment = null
+                            onMarkInstallmentPaid(item)
+                        },
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.primary,
+                            contentColor = colors.onPrimary
+                        ),
+                        elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .testTag("installment_mark_paid_button")
+                    ) {
+                        Text("Mark paid", style = MaterialTheme.typography.labelLarge)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(
+                            onClick = {
+                                val item = activeInstallment
+                                selectedInstallment = null
+                                onDeleteInstallment(item)
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("installment_remove_button")
+                        ) {
+                            Text("Remove", color = colors.negative, style = MaterialTheme.typography.labelLarge)
+                        }
+                        TextButton(
+                            onClick = { selectedInstallment = null },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Text("Cancel", color = colors.muted, style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                }
             }
         }
     }
@@ -654,6 +774,133 @@ private fun RecentActivityCard(
                     PocketInsetDivider(startIndent = 58.dp)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun UpcomingInstallmentsCard(
+    installments: List<InstallmentEntity>,
+    totalPending: Double,
+    onPayClick: (InstallmentEntity) -> Unit
+) {
+    val colors = PocketTheme.colors
+    val visibleItems = installments.take(3)
+    val extraCount = (installments.size - visibleItems.size).coerceAtLeast(0)
+
+    PocketCard(modifier = Modifier.testTag("home_upcoming_installments_card")) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Upcoming installments",
+                style = MaterialTheme.typography.titleMedium,
+                color = colors.ink
+            )
+            Text(
+                text = "${LkrFormatter.formatCompactK(totalPending)} left",
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                color = colors.muted
+            )
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        visibleItems.forEachIndexed { index, item ->
+            val days = BnplCalculator.daysUntilDue(item.dueDateMillis)
+            val isOverdue = days < 0
+            val dueText = BnplCalculator.formatDueLabel(item.dueDateMillis)
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onPayClick(item) }
+                    .padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(colors.surfaceMuted),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (item.provider.equals(BnplCalculator.PROVIDER_KOKO, ignoreCase = true)) {
+                            Icons.Outlined.DateRange
+                        } else {
+                            Icons.Outlined.Schedule
+                        },
+                        contentDescription = null,
+                        tint = if (isOverdue) colors.negative else colors.ink,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(12.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = item.title,
+                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                        color = colors.ink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${item.provider} · ${item.installmentNumber}/${item.totalInstallments} · $dueText",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (isOverdue) colors.negative else colors.muted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = LkrFormatter.formatCompactK(item.amount),
+                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                        color = colors.ink
+                    )
+                    Surface(
+                        onClick = { onPayClick(item) },
+                        shape = CircleShape,
+                        color = colors.primarySoft,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .heightIn(min = 32.dp)
+                            .testTag("home_pay_installment_${item.id}")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = "Pay",
+                                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp),
+                                color = colors.primary
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (index < visibleItems.lastIndex) {
+                PocketInsetDivider(startIndent = 56.dp)
+            }
+        }
+
+        if (extraCount > 0) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "+$extraCount more scheduled later",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.muted
+            )
         }
     }
 }

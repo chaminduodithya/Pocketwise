@@ -73,3 +73,22 @@ data class CapturedTransactionEntity(
     val timestamp: Long,
     val dedupeKey: String
 )
+
+@Entity(tableName = "installments")
+data class InstallmentEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val planId: String,
+    val provider: String,
+    val title: String,
+    val categoryName: String,
+    val installmentNumber: Int,
+    val totalInstallments: Int = 3,
+    val amount: Double,
+    val totalPurchaseAmount: Double,
+    val feeAmount: Double = 0.0,
+    val dueDateMillis: Long,
+    val isPaid: Boolean = false,
+    val paidAtMillis: Long? = null,
+    val linkedTransactionId: Long? = null,
+    val notes: String = ""
+)
