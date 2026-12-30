@@ -1,9 +1,7 @@
 package com.example.ui.viewmodel
 
-import android.app.Application
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.data.local.AppDatabase
 import com.example.data.local.BudgetBucket
 import com.example.data.local.CapturedTransactionEntity
 import com.example.data.local.CategoryEntity
@@ -11,8 +9,8 @@ import com.example.data.local.InstallmentEntity
 import com.example.data.local.SavingsGoalEntity
 import com.example.data.local.TransactionEntity
 import com.example.data.local.TransactionType
-import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.preferences.UserPrefs
+import com.example.data.remote.CloudSyncState
 import com.example.data.repository.FinanceRepository
 import com.example.ui.theme.ThemeMode
 import com.example.util.BackupAndExportManager
@@ -98,17 +96,26 @@ data class InsightsUiState(
     val salaryRule: SalaryRuleSummary = SalaryRuleSummary()
 )
 
-class FinanceViewModel(application: Application) : AndroidViewModel(application) {
+class FinanceViewModel(
+    private val repository: FinanceRepository,
+    val currentUserId: String = "",
+    val userEmail: String = ""
+) : ViewModel() {
 
-    private val repository: FinanceRepository
+    val syncState: StateFlow<CloudSyncState> = repository.syncState
 
     init {
-        val db = AppDatabase.getInstance(application)
-        val prefs = UserPreferencesRepository(application)
-        repository = FinanceRepository(db.financeDao(), prefs, application)
         viewModelScope.launch {
             repository.ensureSeeded()
             repository.migrateUnpersistedImages()
+            repository.syncAllNow()
+        }
+    }
+
+    fun syncNow(onComplete: (Result<Unit>) -> Unit = {}) {
+        viewModelScope.launch {
+            val result = repository.syncAllNow()
+            onComplete(result)
         }
     }
 

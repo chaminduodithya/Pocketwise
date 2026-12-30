@@ -12,6 +12,8 @@ import com.example.data.local.TransactionEntity
 import com.example.data.local.TransactionType
 import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.preferences.UserPrefs
+import com.example.data.remote.CloudSyncCoordinator
+import com.example.data.remote.CloudSyncState
 import com.example.ui.theme.ThemeMode
 import com.example.util.BackupPayload
 import com.example.util.BankNotificationParser
@@ -21,6 +23,8 @@ import com.example.util.ImageStorageHelper
 import com.example.util.LkrFormatter
 import com.example.widget.refreshPocketwiseWidgets
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import java.util.Calendar
 import java.util.UUID
 import kotlin.math.abs
@@ -28,8 +32,14 @@ import kotlin.math.abs
 class FinanceRepository(
     private val dao: FinanceDao,
     private val prefsRepo: UserPreferencesRepository,
-    private val appContext: Context? = null
+    private val appContext: Context? = null,
+    private val syncCoordinator: CloudSyncCoordinator? = null
 ) {
+    val syncState: StateFlow<CloudSyncState> =
+        syncCoordinator?.syncState ?: MutableStateFlow(CloudSyncState.Idle)
+
+    suspend fun syncAllNow(): Result<Unit> =
+        syncCoordinator?.syncAllNow() ?: Result.success(Unit)
     val transactions: Flow<List<TransactionEntity>> = dao.observeTransactions()
     val goals: Flow<List<SavingsGoalEntity>> = dao.observeGoals()
     val categories: Flow<List<CategoryEntity>> = dao.observeCategories()
@@ -69,11 +79,13 @@ class FinanceRepository(
 
     suspend fun setBankBalance(amount: Double, bankName: String? = null) {
         prefsRepo.setBankBalance(amount.coerceAtLeast(0.0), bankName)
+        syncCoordinator?.pushProfile()
         refreshWidget()
     }
 
     suspend fun setUserProfile(userName: String, bankName: String) {
         prefsRepo.setUserProfile(userName, bankName)
+        syncCoordinator?.pushProfile()
     }
 
     suspend fun setThemeMode(mode: ThemeMode) {
@@ -82,6 +94,7 @@ class FinanceRepository(
 
     suspend fun setMonthlySalaryBudget(amount: Double) {
         prefsRepo.setMonthlySalaryBudget(amount)
+        syncCoordinator?.pushProfile()
         refreshWidget()
     }
 
@@ -148,6 +161,7 @@ class FinanceRepository(
             }
         }
 
+        val firstTxCloudId = syncCoordinator?.generateTransactionCloudId() ?: "tx_${UUID.randomUUID()}"
         val firstTx = TransactionEntity(
             title = "$title (1/3)",
             amount = split.firstInstallment,
@@ -156,7 +170,8 @@ class FinanceRepository(
             paymentMethod = provider,
             timestamp = timestamp,
             receiptImageUri = receiptImageUri,
-            notes = combinedNotes
+            notes = combinedNotes,
+            cloudId = firstTxCloudId
         )
         val firstTxId = dao.insertTransaction(firstTx)
         val delta = bankBalanceEffect(firstTx)
@@ -178,7 +193,8 @@ class FinanceRepository(
             isPaid = true,
             paidAtMillis = timestamp,
             linkedTransactionId = firstTxId,
-            notes = combinedNotes
+            notes = combinedNotes,
+            cloudId = syncCoordinator?.generateInstallmentCloudId() ?: "inst_${UUID.randomUUID()}"
         )
         val secondInstallment = InstallmentEntity(
             planId = planId,
@@ -192,7 +208,8 @@ class FinanceRepository(
             feeAmount = split.feeAmount,
             dueDateMillis = BnplCalculator.dueDatePlusDays(timestamp, BnplCalculator.DEFAULT_INTERVAL_DAYS),
             isPaid = false,
-            notes = combinedNotes
+            notes = combinedNotes,
+            cloudId = syncCoordinator?.generateInstallmentCloudId() ?: "inst_${UUID.randomUUID()}"
         )
         val thirdInstallment = InstallmentEntity(
             planId = planId,
@@ -206,9 +223,15 @@ class FinanceRepository(
             feeAmount = split.feeAmount,
             dueDateMillis = BnplCalculator.dueDatePlusDays(timestamp, BnplCalculator.DEFAULT_INTERVAL_DAYS * 2),
             isPaid = false,
-            notes = combinedNotes
+            notes = combinedNotes,
+            cloudId = syncCoordinator?.generateInstallmentCloudId() ?: "inst_${UUID.randomUUID()}"
         )
         dao.insertInstallments(listOf(firstInstallment, secondInstallment, thirdInstallment))
+        syncCoordinator?.pushTransaction(firstTx)
+        syncCoordinator?.pushInstallment(firstInstallment, linkedTxCloudId = firstTxCloudId)
+        syncCoordinator?.pushInstallment(secondInstallment)
+        syncCoordinator?.pushInstallment(thirdInstallment)
+        syncCoordinator?.pushProfile()
         refreshWidget()
     }
 
@@ -217,6 +240,7 @@ class FinanceRepository(
         paidTimestamp: Long = System.currentTimeMillis()
     ) {
         if (installment.isPaid) return
+        val txCloudId = syncCoordinator?.generateTransactionCloudId() ?: "tx_${UUID.randomUUID()}"
         val tx = TransactionEntity(
             title = "${installment.title} (${installment.installmentNumber}/${installment.totalInstallments})",
             amount = installment.amount,
@@ -226,25 +250,32 @@ class FinanceRepository(
             timestamp = paidTimestamp,
             notes = installment.notes.ifBlank {
                 "${installment.provider} installment ${installment.installmentNumber}/${installment.totalInstallments}"
-            }
+            },
+            cloudId = txCloudId
         )
         val txId = dao.insertTransaction(tx)
         val delta = bankBalanceEffect(tx)
         if (delta != 0.0) {
             prefsRepo.adjustBankBalance(delta)
         }
-        dao.updateInstallment(
-            installment.copy(
-                isPaid = true,
-                paidAtMillis = paidTimestamp,
-                linkedTransactionId = txId
-            )
+        val updatedInstallment = installment.copy(
+            isPaid = true,
+            paidAtMillis = paidTimestamp,
+            linkedTransactionId = txId,
+            cloudId = installment.cloudId.ifBlank {
+                syncCoordinator?.generateInstallmentCloudId() ?: "inst_${UUID.randomUUID()}"
+            }
         )
+        dao.updateInstallment(updatedInstallment)
+        syncCoordinator?.pushTransaction(tx)
+        syncCoordinator?.pushInstallment(updatedInstallment, linkedTxCloudId = txCloudId)
+        syncCoordinator?.pushProfile()
         refreshWidget()
     }
 
     suspend fun deleteInstallment(installment: InstallmentEntity) {
         dao.deleteInstallmentById(installment.id)
+        syncCoordinator?.deleteInstallment(installment.cloudId)
     }
 
     suspend fun approveAllCaptured(items: List<CapturedTransactionEntity>) {
@@ -286,26 +317,42 @@ class FinanceRepository(
 
     suspend fun saveTransaction(transaction: TransactionEntity) {
         if (transaction.id == 0L) {
-            dao.insertTransaction(transaction)
-            val delta = bankBalanceEffect(transaction)
+            val withCloudId = transaction.copy(
+                cloudId = transaction.cloudId.ifBlank {
+                    syncCoordinator?.generateTransactionCloudId() ?: "tx_${UUID.randomUUID()}"
+                }
+            )
+            dao.insertTransaction(withCloudId)
+            val delta = bankBalanceEffect(withCloudId)
             if (delta != 0.0) {
                 prefsRepo.adjustBankBalance(delta)
             }
+            syncCoordinator?.pushTransaction(withCloudId)
+            syncCoordinator?.pushProfile()
         } else {
             val previous = dao.getTransactionById(transaction.id)
-            dao.updateTransaction(transaction)
+            val withCloudId = transaction.copy(
+                cloudId = transaction.cloudId.ifBlank {
+                    previous?.cloudId?.takeIf { it.isNotBlank() }
+                        ?: syncCoordinator?.generateTransactionCloudId()
+                        ?: "tx_${UUID.randomUUID()}"
+                }
+            )
+            dao.updateTransaction(withCloudId)
             if (previous != null) {
-                val netDelta = bankBalanceEffect(transaction) - bankBalanceEffect(previous)
+                val netDelta = bankBalanceEffect(withCloudId) - bankBalanceEffect(previous)
                 if (netDelta != 0.0) {
                     prefsRepo.adjustBankBalance(netDelta)
                 }
                 val prevUri = previous.receiptImageUri
-                if (appContext != null && !prevUri.isNullOrBlank() && prevUri != transaction.receiptImageUri) {
-                    if (dao.countTransactionsUsingReceipt(prevUri, transaction.id) == 0) {
+                if (appContext != null && !prevUri.isNullOrBlank() && prevUri != withCloudId.receiptImageUri) {
+                    if (dao.countTransactionsUsingReceipt(prevUri, withCloudId.id) == 0) {
                         ImageStorageHelper.deleteOwnedImage(appContext, prevUri)
                     }
                 }
             }
+            syncCoordinator?.pushTransaction(withCloudId)
+            syncCoordinator?.pushProfile()
         }
         refreshWidget()
     }
@@ -316,42 +363,77 @@ class FinanceRepository(
         if (revertDelta != 0.0) {
             prefsRepo.adjustBankBalance(revertDelta)
         }
+        syncCoordinator?.deleteTransaction(transaction.cloudId)
+        syncCoordinator?.pushProfile()
         refreshWidget()
     }
 
     suspend fun restoreDeletedTransaction(transaction: TransactionEntity) {
-        dao.insertTransaction(transaction.copy(id = 0L))
-        val applyDelta = bankBalanceEffect(transaction)
+        val restored = transaction.copy(
+            id = 0L,
+            cloudId = transaction.cloudId.ifBlank {
+                syncCoordinator?.generateTransactionCloudId() ?: "tx_${UUID.randomUUID()}"
+            }
+        )
+        dao.insertTransaction(restored)
+        val applyDelta = bankBalanceEffect(restored)
         if (applyDelta != 0.0) {
             prefsRepo.adjustBankBalance(applyDelta)
         }
+        syncCoordinator?.pushTransaction(restored)
+        syncCoordinator?.pushProfile()
         refreshWidget()
     }
 
     suspend fun saveGoal(goal: SavingsGoalEntity) {
         if (goal.id == 0L) {
-            dao.insertGoal(goal)
+            val withCloudId = goal.copy(
+                cloudId = goal.cloudId.ifBlank {
+                    syncCoordinator?.generateGoalCloudId() ?: "goal_${UUID.randomUUID()}"
+                }
+            )
+            dao.insertGoal(withCloudId)
+            syncCoordinator?.pushGoal(withCloudId)
         } else {
             val previous = dao.getGoalById(goal.id)
-            dao.updateGoal(goal)
+            val withCloudId = goal.copy(
+                cloudId = goal.cloudId.ifBlank {
+                    previous?.cloudId?.takeIf { it.isNotBlank() }
+                        ?: syncCoordinator?.generateGoalCloudId()
+                        ?: "goal_${UUID.randomUUID()}"
+                }
+            )
+            dao.updateGoal(withCloudId)
             val prevUri = previous?.imageUri
-            if (appContext != null && !prevUri.isNullOrBlank() && prevUri != goal.imageUri) {
-                if (dao.countGoalsUsingImage(prevUri, goal.id) == 0) {
+            if (appContext != null && !prevUri.isNullOrBlank() && prevUri != withCloudId.imageUri) {
+                if (dao.countGoalsUsingImage(prevUri, withCloudId.id) == 0) {
                     ImageStorageHelper.deleteOwnedImage(appContext, prevUri)
                 }
             }
+            syncCoordinator?.pushGoal(withCloudId)
         }
     }
 
     suspend fun allocateToGoal(goal: SavingsGoalEntity, addedAmount: Double) {
         val updated = goal.copy(
-            allocatedAmount = (goal.allocatedAmount + addedAmount).coerceAtLeast(0.0).coerceAtMost(goal.targetAmount)
+            allocatedAmount = (goal.allocatedAmount + addedAmount).coerceAtLeast(0.0).coerceAtMost(goal.targetAmount),
+            cloudId = goal.cloudId.ifBlank {
+                syncCoordinator?.generateGoalCloudId() ?: "goal_${UUID.randomUUID()}"
+            }
         )
         dao.updateGoal(updated)
+        syncCoordinator?.pushGoal(updated)
     }
 
     suspend fun markGoalBought(goal: SavingsGoalEntity) {
-        dao.updateGoal(goal.copy(isPurchased = true, allocatedAmount = goal.targetAmount))
+        val updatedGoal = goal.copy(
+            isPurchased = true,
+            allocatedAmount = goal.targetAmount,
+            cloudId = goal.cloudId.ifBlank {
+                syncCoordinator?.generateGoalCloudId() ?: "goal_${UUID.randomUUID()}"
+            }
+        )
+        dao.updateGoal(updatedGoal)
         val tx = TransactionEntity(
             title = "Purchased: ${goal.name}",
             amount = goal.targetAmount,
@@ -359,10 +441,14 @@ class FinanceRepository(
             categoryName = "Shopping",
             paymentMethod = "Debit Card",
             timestamp = System.currentTimeMillis(),
-            notes = goal.notes
+            notes = goal.notes,
+            cloudId = syncCoordinator?.generateTransactionCloudId() ?: "tx_${UUID.randomUUID()}"
         )
         dao.insertTransaction(tx)
         prefsRepo.adjustBankBalance(-goal.targetAmount)
+        syncCoordinator?.pushGoal(updatedGoal)
+        syncCoordinator?.pushTransaction(tx)
+        syncCoordinator?.pushProfile()
         refreshWidget()
     }
 
@@ -374,6 +460,9 @@ class FinanceRepository(
             if (dao.countGoalsUsingImage(uri, goalId) == 0) {
                 ImageStorageHelper.deleteOwnedImage(appContext, uri)
             }
+        }
+        if (existing != null) {
+            syncCoordinator?.deleteGoal(existing.cloudId)
         }
     }
 
@@ -430,23 +519,32 @@ class FinanceRepository(
     ) {
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return
-        dao.insertCategory(
-            CategoryEntity(
-                name = trimmed,
-                iconKey = iconKey,
-                colorHex = colorHex,
-                isDefault = false,
-                budgetBucket = budgetBucket
-            )
+        val category = CategoryEntity(
+            name = trimmed,
+            iconKey = iconKey,
+            colorHex = colorHex,
+            isDefault = false,
+            budgetBucket = budgetBucket,
+            cloudId = syncCoordinator?.categoryCloudIdFor(trimmed) ?: ""
         )
+        dao.insertCategory(category)
+        syncCoordinator?.pushCategory(category)
     }
 
     suspend fun updateCategoryBucket(categoryId: Long, bucket: BudgetBucket) {
         dao.updateCategoryBucket(categoryId, bucket)
+        val updated = dao.getCategoryById(categoryId)
+        if (updated != null) {
+            syncCoordinator?.pushCategory(updated)
+        }
     }
 
     suspend fun deleteCategory(categoryId: Long) {
+        val existing = dao.getCategoryById(categoryId)
         dao.deleteCustomCategoryById(categoryId)
+        if (existing != null && !existing.isDefault) {
+            syncCoordinator?.deleteCategory(existing.cloudId)
+        }
     }
 
     suspend fun getSnapshotData(): Triple<List<TransactionEntity>, List<SavingsGoalEntity>, List<CategoryEntity>> {
@@ -473,6 +571,7 @@ class FinanceRepository(
         prefsRepo.setMonthlySalaryBudget(payload.monthlySalaryBudget)
         prefsRepo.markSeeded()
         migrateUnpersistedImages()
+        syncCoordinator?.syncAllNow()
         refreshWidget()
     }
 

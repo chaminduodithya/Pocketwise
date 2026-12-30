@@ -29,7 +29,8 @@ data class TransactionEntity(
     val paymentMethod: String,
     val timestamp: Long,
     val receiptImageUri: String? = null,
-    val notes: String = ""
+    val notes: String = "",
+    val cloudId: String = ""
 )
 
 @Entity(tableName = "savings_goals")
@@ -43,7 +44,8 @@ data class SavingsGoalEntity(
     val imageUri: String? = null,
     val notes: String = "",
     val createdAt: Long = System.currentTimeMillis(),
-    val isPurchased: Boolean = false
+    val isPurchased: Boolean = false,
+    val cloudId: String = ""
 )
 
 @Entity(tableName = "categories")
@@ -53,7 +55,8 @@ data class CategoryEntity(
     val iconKey: String,
     val colorHex: Long,
     val isDefault: Boolean = false,
-    val budgetBucket: BudgetBucket = BudgetBucket.NEEDS
+    val budgetBucket: BudgetBucket = BudgetBucket.NEEDS,
+    val cloudId: String = ""
 )
 
 @Entity(
@@ -90,5 +93,6 @@ data class InstallmentEntity(
     val isPaid: Boolean = false,
     val paidAtMillis: Long? = null,
     val linkedTransactionId: Long? = null,
-    val notes: String = ""
+    val notes: String = "",
+    val cloudId: String = ""
 )

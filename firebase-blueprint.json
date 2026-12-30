@@ -1,0 +1,122 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user profile, bank balance, and salary budget preferences synced per authenticated Google account.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "displayName": { "type": "string", "description": "Display name shown in the Pocketwise header." },
+        "bankName": { "type": "string", "description": "Primary Sri Lankan bank name." },
+        "bankBalance": { "type": "number", "description": "Current bank balance in LKR." },
+        "monthlySalaryBudget": { "type": "number", "description": "Custom monthly salary baseline in LKR (0 means auto from income)." },
+        "currency": { "type": "string", "enum": ["LKR"], "description": "ISO currency code." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written on creation via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp updated via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "displayName", "bankName", "bankBalance", "monthlySalaryBudget", "currency", "createdAt", "updatedAt"]
+    },
+    "CloudTransaction": {
+      "title": "CloudTransaction",
+      "description": "Income or expense ledger entry synced for the authenticated user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "title": { "type": "string", "description": "Transaction title or merchant description." },
+        "amount": { "type": "number", "description": "Transaction amount in LKR (> 0)." },
+        "type": { "type": "string", "enum": ["INCOME", "EXPENSE"], "description": "Ledger entry type." },
+        "categoryName": { "type": "string", "description": "Category name matching user categories." },
+        "paymentMethod": { "type": "string", "description": "Payment method such as Debit Card, Cash, Koko, or Mintpay." },
+        "occurredAtMillis": { "type": "integer", "description": "Epoch milliseconds when the transaction occurred." },
+        "receiptImageUrl": { "type": "string", "description": "Optional remote HTTPS URL for receipt image." },
+        "notes": { "type": "string", "description": "Optional notes." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written on creation via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp updated via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "title", "amount", "type", "categoryName", "paymentMethod", "occurredAtMillis", "notes", "createdAt", "updatedAt"]
+    },
+    "CloudGoal": {
+      "title": "CloudGoal",
+      "description": "Savings goal synced for the authenticated user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "name": { "type": "string", "description": "Savings goal name." },
+        "targetAmount": { "type": "number", "description": "Goal target amount in LKR (> 0)." },
+        "allocatedAmount": { "type": "number", "description": "Amount already allocated in LKR (>= 0)." },
+        "storeUrl": { "type": "string", "description": "Optional store link." },
+        "storeLabel": { "type": "string", "description": "Optional store label." },
+        "imageUrl": { "type": "string", "description": "Optional remote HTTPS image URL." },
+        "notes": { "type": "string", "description": "Optional notes." },
+        "purchased": { "type": "boolean", "description": "Whether the goal has been purchased." },
+        "goalCreatedAtMillis": { "type": "integer", "description": "Original epoch milliseconds when the goal was created." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written on creation via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp updated via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "name", "targetAmount", "allocatedAmount", "storeUrl", "storeLabel", "notes", "purchased", "goalCreatedAtMillis", "createdAt", "updatedAt"]
+    },
+    "CloudCategory": {
+      "title": "CloudCategory",
+      "description": "Spending/income category mapped to a 50/30/20 budget bucket.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "name": { "type": "string", "description": "Category display name." },
+        "iconKey": { "type": "string", "description": "Icon identifier key." },
+        "colorHex": { "type": "integer", "description": "ARGB color value as Long." },
+        "defaultCategory": { "type": "boolean", "description": "True for built-in default categories." },
+        "budgetBucket": { "type": "string", "enum": ["NEEDS", "WANTS", "SAVINGS"], "description": "50/30/20 bucket assignment." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written on creation via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp updated via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "name", "iconKey", "colorHex", "defaultCategory", "budgetBucket", "createdAt", "updatedAt"]
+    },
+    "CloudInstallment": {
+      "title": "CloudInstallment",
+      "description": "Koko or Mintpay 3-part BNPL installment schedule entry.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "planId": { "type": "string", "description": "Shared UUID grouping the 3 installments of one purchase." },
+        "provider": { "type": "string", "enum": ["Koko", "Mintpay"], "description": "BNPL provider name." },
+        "title": { "type": "string", "description": "Merchant or purchase description." },
+        "categoryName": { "type": "string", "description": "Category name." },
+        "installmentNumber": { "type": "integer", "description": "Installment index (1..totalInstallments)." },
+        "totalInstallments": { "type": "integer", "description": "Total number of installments (typically 3)." },
+        "amount": { "type": "number", "description": "Amount due for this installment in LKR (> 0)." },
+        "totalPurchaseAmount": { "type": "number", "description": "Total purchase amount including fee in LKR (> 0)." },
+        "feeAmount": { "type": "number", "description": "Optional merchant convenience fee in LKR (>= 0)." },
+        "dueDateMillis": { "type": "integer", "description": "Epoch milliseconds when this installment is due." },
+        "paid": { "type": "boolean", "description": "Whether this installment has been paid." },
+        "paidAtMillis": { "type": "integer", "description": "Optional epoch milliseconds when paid." },
+        "linkedTransactionCloudId": { "type": "string", "description": "Optional cloud ID of the linked expense transaction." },
+        "notes": { "type": "string", "description": "Optional notes." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written on creation via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp updated via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "planId", "provider", "title", "categoryName", "installmentNumber", "totalInstallments", "amount", "totalPurchaseAmount", "feeAmount", "dueDateMillis", "paid", "notes", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile and financial preferences scoped strictly to the owner."
+    },
+    "/users/{userId}/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/CloudTransaction" },
+      "description": "User's income and expense transactions."
+    },
+    "/users/{userId}/goals/{goalId}": {
+      "schema": { "$ref": "#/entities/CloudGoal" },
+      "description": "User's savings goals."
+    },
+    "/users/{userId}/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/CloudCategory" },
+      "description": "User's transaction categories and 50/30/20 bucket mappings."
+    },
+    "/users/{userId}/installments/{installmentId}": {
+      "schema": { "$ref": "#/entities/CloudInstallment" },
+      "description": "User's Koko and Mintpay BNPL installment schedules."
+    }
+  }
+}

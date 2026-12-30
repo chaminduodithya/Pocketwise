@@ -51,6 +51,12 @@ interface FinanceDao {
     @Query("SELECT COUNT(*) FROM transactions WHERE receiptImageUri = :uri AND id != :excludeTxId")
     suspend fun countTransactionsUsingReceipt(uri: String, excludeTxId: Long): Int
 
+    @Query("SELECT * FROM transactions WHERE cloudId = :cloudId LIMIT 1")
+    suspend fun getTransactionByCloudId(cloudId: String): TransactionEntity?
+
+    @Query("DELETE FROM transactions WHERE cloudId = :cloudId")
+    suspend fun deleteTransactionByCloudId(cloudId: String)
+
     @Query("DELETE FROM transactions")
     suspend fun clearTransactions()
 
@@ -79,6 +85,12 @@ interface FinanceDao {
     @Query("SELECT COUNT(*) FROM savings_goals WHERE imageUri = :uri AND id != :excludeGoalId")
     suspend fun countGoalsUsingImage(uri: String, excludeGoalId: Long): Int
 
+    @Query("SELECT * FROM savings_goals WHERE cloudId = :cloudId LIMIT 1")
+    suspend fun getGoalByCloudId(cloudId: String): SavingsGoalEntity?
+
+    @Query("DELETE FROM savings_goals WHERE cloudId = :cloudId")
+    suspend fun deleteGoalByCloudId(cloudId: String)
+
     @Query("DELETE FROM savings_goals")
     suspend fun clearGoals()
 
@@ -100,6 +112,18 @@ interface FinanceDao {
 
     @Query("DELETE FROM categories WHERE id = :id AND isDefault = 0")
     suspend fun deleteCustomCategoryById(id: Long)
+
+    @Query("SELECT * FROM categories WHERE cloudId = :cloudId LIMIT 1")
+    suspend fun getCategoryByCloudId(cloudId: String): CategoryEntity?
+
+    @Query("SELECT * FROM categories WHERE id = :id LIMIT 1")
+    suspend fun getCategoryById(id: Long): CategoryEntity?
+
+    @Update
+    suspend fun updateCategory(category: CategoryEntity)
+
+    @Query("DELETE FROM categories WHERE cloudId = :cloudId")
+    suspend fun deleteCategoryByCloudId(cloudId: String)
 
     @Query("DELETE FROM categories")
     suspend fun clearCategories()
@@ -156,6 +180,15 @@ interface FinanceDao {
 
     @Query("DELETE FROM installments WHERE id = :id")
     suspend fun deleteInstallmentById(id: Long)
+
+    @Query("SELECT * FROM installments ORDER BY isPaid ASC, dueDateMillis ASC")
+    suspend fun getAllInstallmentsOnce(): List<InstallmentEntity>
+
+    @Query("SELECT * FROM installments WHERE cloudId = :cloudId LIMIT 1")
+    suspend fun getInstallmentByCloudId(cloudId: String): InstallmentEntity?
+
+    @Query("DELETE FROM installments WHERE cloudId = :cloudId")
+    suspend fun deleteInstallmentByCloudId(cloudId: String)
 
     @Query("DELETE FROM installments")
     suspend fun clearInstallments()

@@ -5,10 +5,35 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.data.local.AppDatabase
+import com.example.data.preferences.UserPreferencesRepository
+import com.example.data.preferences.UserPrefs
+import com.example.data.remote.CloudSyncCoordinator
+import com.example.data.remote.FirestoreSyncRepository
+import com.example.data.repository.FinanceRepository
+import com.example.ui.auth.AuthScreen
+import com.example.ui.auth.signOutFromFirebase
 import com.example.ui.navigation.FinanceTrackerApp
+import com.example.ui.theme.FinanceTrackerTheme
 import com.example.ui.viewmodel.FinanceViewModel
+import com.example.widget.refreshPocketwiseWidgets
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
 
 class MainActivity : ComponentActivity() {
 
@@ -20,13 +45,81 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) {
             handleLaunchIntent(intent)
         }
+        val app = application
+        val prefsRepo = UserPreferencesRepository(app)
         setContent {
-            val financeViewModel: FinanceViewModel = viewModel()
-            FinanceTrackerApp(
-                viewModel = financeViewModel,
-                openAddExpenseTrigger = openAddExpenseTrigger.intValue,
-                onAddExpenseTriggerHandled = { openAddExpenseTrigger.intValue = 0 }
-            )
+            val auth = remember { Firebase.auth }
+            var currentUser by remember { mutableStateOf(auth.currentUser) }
+            val scope = rememberCoroutineScope()
+            val credentialManager = remember { CredentialManager.create(this@MainActivity) }
+            val rootPrefs by prefsRepo.userPrefs.collectAsStateWithLifecycle(initialValue = UserPrefs())
+
+            DisposableEffect(auth) {
+                val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+                    currentUser = firebaseAuth.currentUser
+                }
+                auth.addAuthStateListener(listener)
+                onDispose {
+                    auth.removeAuthStateListener(listener)
+                }
+            }
+
+            val user = currentUser
+            if (user == null) {
+                FinanceTrackerTheme(themeMode = rootPrefs.themeMode) {
+                    AuthScreen(
+                        onAuthSuccess = {
+                            currentUser = auth.currentUser
+                        }
+                    )
+                }
+            } else {
+                key(user.uid) {
+                    val factory = remember(user.uid) {
+                        viewModelFactory {
+                            initializer {
+                                val db = AppDatabase.getInstance(app)
+                                val firestore = FirebaseFirestore.getInstance(
+                                    app.getString(R.string.firestore_database_id)
+                                )
+                                val remoteRepo = FirestoreSyncRepository(firestore)
+                                val syncCoordinator = CloudSyncCoordinator(
+                                    dao = db.financeDao(),
+                                    prefsRepo = prefsRepo,
+                                    remote = remoteRepo,
+                                    onLocalDataChanged = { refreshPocketwiseWidgets(app) }
+                                )
+                                val repository = FinanceRepository(
+                                    dao = db.financeDao(),
+                                    prefsRepo = prefsRepo,
+                                    appContext = app,
+                                    syncCoordinator = syncCoordinator
+                                )
+                                FinanceViewModel(
+                                    repository = repository,
+                                    currentUserId = user.uid,
+                                    userEmail = user.email.orEmpty()
+                                )
+                            }
+                        }
+                    }
+                    val financeViewModel: FinanceViewModel = viewModel(
+                        key = user.uid,
+                        factory = factory
+                    )
+                    FinanceTrackerApp(
+                        viewModel = financeViewModel,
+                        openAddExpenseTrigger = openAddExpenseTrigger.intValue,
+                        onAddExpenseTriggerHandled = { openAddExpenseTrigger.intValue = 0 },
+                        onSignOutClick = {
+                            signOutFromFirebase(
+                                credentialManager = credentialManager,
+                                scope = scope
+                            )
+                        }
+                    )
+                }
+            }
         }
     }
 

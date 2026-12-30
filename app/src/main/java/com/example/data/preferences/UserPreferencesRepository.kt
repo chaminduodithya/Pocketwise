@@ -28,7 +28,8 @@ data class UserPrefs(
     val autoCaptureAutoSave: Boolean = false,
     val autoCaptureSms: Boolean = true,
     val autoCaptureBanks: Boolean = true,
-    val autoCaptureWallets: Boolean = true
+    val autoCaptureWallets: Boolean = true,
+    val lastCloudSyncedMillis: Long = 0L
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -46,6 +47,7 @@ class UserPreferencesRepository(private val context: Context) {
         val AUTO_CAPTURE_SMS = booleanPreferencesKey("auto_capture_sms")
         val AUTO_CAPTURE_BANKS = booleanPreferencesKey("auto_capture_banks")
         val AUTO_CAPTURE_WALLETS = booleanPreferencesKey("auto_capture_wallets")
+        val LAST_CLOUD_SYNCED = longPreferencesKey("last_cloud_synced")
     }
 
     val userPrefs: Flow<UserPrefs> = context.dataStore.data.map { prefs ->
@@ -63,7 +65,8 @@ class UserPreferencesRepository(private val context: Context) {
             autoCaptureAutoSave = prefs[Keys.AUTO_CAPTURE_AUTO_SAVE] ?: false,
             autoCaptureSms = prefs[Keys.AUTO_CAPTURE_SMS] ?: true,
             autoCaptureBanks = prefs[Keys.AUTO_CAPTURE_BANKS] ?: true,
-            autoCaptureWallets = prefs[Keys.AUTO_CAPTURE_WALLETS] ?: true
+            autoCaptureWallets = prefs[Keys.AUTO_CAPTURE_WALLETS] ?: true,
+            lastCloudSyncedMillis = prefs[Keys.LAST_CLOUD_SYNCED] ?: 0L
         )
     }
 
@@ -91,6 +94,7 @@ class UserPreferencesRepository(private val context: Context) {
         context.dataStore.edit { prefs ->
             if (userName.isNotBlank()) prefs[Keys.USER_NAME] = userName.trim()
             if (bankName.isNotBlank()) prefs[Keys.BANK_NAME] = bankName.trim()
+            prefs[Keys.LAST_UPDATED] = System.currentTimeMillis()
         }
     }
 
@@ -103,6 +107,7 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun setMonthlySalaryBudget(amount: Double) {
         context.dataStore.edit { prefs ->
             prefs[Keys.MONTHLY_SALARY_BUDGET] = amount.coerceAtLeast(0.0)
+            prefs[Keys.LAST_UPDATED] = System.currentTimeMillis()
         }
     }
 
@@ -133,6 +138,12 @@ class UserPreferencesRepository(private val context: Context) {
                 prefs[Keys.BANK_BALANCE] = 142500.0
             }
             prefs[Keys.LAST_UPDATED] = System.currentTimeMillis()
+        }
+    }
+
+    suspend fun setLastCloudSyncedMillis(millis: Long) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.LAST_CLOUD_SYNCED] = millis
         }
     }
 }

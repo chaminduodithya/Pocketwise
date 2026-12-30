@@ -74,7 +74,8 @@ object Routes {
 fun FinanceTrackerApp(
     viewModel: FinanceViewModel,
     openAddExpenseTrigger: Int = 0,
-    onAddExpenseTriggerHandled: () -> Unit = {}
+    onAddExpenseTriggerHandled: () -> Unit = {},
+    onSignOutClick: () -> Unit = {}
 ) {
     val userPrefs by viewModel.userPrefs.collectAsStateWithLifecycle()
     val homeState by viewModel.homeUiState.collectAsStateWithLifecycle()
@@ -84,6 +85,7 @@ fun FinanceTrackerApp(
     val capturedItems by viewModel.capturedTransactions.collectAsStateWithLifecycle()
     val activityFilter by viewModel.activityFilter.collectAsStateWithLifecycle()
     val insightsState by viewModel.insightsUiState.collectAsStateWithLifecycle()
+    val syncState by viewModel.syncState.collectAsStateWithLifecycle()
 
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -141,7 +143,7 @@ fun FinanceTrackerApp(
                             Routes.ACTIVITY -> "Activity" to "every transaction, searchable and grouped"
                             Routes.GOALS -> "Goals" to "things you are saving up for"
                             Routes.INSIGHTS -> "Insights" to "monthly trends and 50/30/20 split"
-                            Routes.SETTINGS -> "Settings" to "preferences, alerts and local backup"
+                            Routes.SETTINGS -> "Settings" to "preferences, cloud sync and backup"
                             else -> currentMonthName to "everything about your money this month"
                         }
                         FinanceTabTopBar(
@@ -447,7 +449,20 @@ fun FinanceTrackerApp(
                             onGenerateCsv = viewModel::generateCsvContent,
                             onGenerateBackupJson = viewModel::generateBackupJson,
                             onRestoreBackupJson = viewModel::restoreFromBackupJson,
-                            onShowMessage = ::showToast
+                            onShowMessage = ::showToast,
+                            userEmail = viewModel.userEmail,
+                            syncState = syncState,
+                            onSyncNowClick = {
+                                viewModel.syncNow { result ->
+                                    result.fold(
+                                        onSuccess = { showToast("Cloud sync complete") },
+                                        onFailure = { err ->
+                                            showToast(err.localizedMessage ?: "Cloud sync failed")
+                                        }
+                                    )
+                                }
+                            },
+                            onSignOutClick = onSignOutClick
                         )
                     }
 

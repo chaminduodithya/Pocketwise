@@ -26,16 +26,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalance
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.Logout
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Savings
 import androidx.compose.material.icons.outlined.SettingsBrightness
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -54,6 +57,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.CategoryEntity
 import com.example.data.preferences.UserPrefs
+import com.example.data.remote.CloudSyncState
 import com.example.ui.theme.CategoryTints
 import com.example.ui.theme.PocketCard
 import com.example.ui.theme.PocketInsetDivider
@@ -62,6 +66,9 @@ import com.example.ui.theme.PocketTheme
 import com.example.ui.theme.ThemeMode
 import com.example.util.LkrFormatter
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun SettingsScreen(
@@ -77,6 +84,10 @@ fun SettingsScreen(
     onGenerateBackupJson: suspend () -> String,
     onRestoreBackupJson: suspend (String) -> Result<Int>,
     onShowMessage: (String) -> Unit,
+    userEmail: String = "",
+    syncState: CloudSyncState = CloudSyncState.Idle,
+    onSyncNowClick: () -> Unit = {},
+    onSignOutClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val colors = PocketTheme.colors
@@ -276,6 +287,72 @@ fun SettingsScreen(
                 }
             }
 
+            // Cloud sync group
+            item {
+                val syncedTimestamp = when (syncState) {
+                    is CloudSyncState.Synced -> syncState.lastSyncedMillis
+                    else -> userPrefs.lastCloudSyncedMillis
+                }
+                val syncStatusText = when (syncState) {
+                    CloudSyncState.Syncing -> "Syncing…"
+                    is CloudSyncState.Error -> syncState.message
+                    is CloudSyncState.Synced -> "Synced · ${formatSyncTimestamp(syncState.lastSyncedMillis)}"
+                    CloudSyncState.Idle -> if (syncedTimestamp > 0L) {
+                        "Synced · ${formatSyncTimestamp(syncedTimestamp)}"
+                    } else {
+                        "Ready to sync"
+                    }
+                }
+                val syncStatusColor = when (syncState) {
+                    CloudSyncState.Syncing -> colors.primary
+                    is CloudSyncState.Error -> colors.negative
+                    is CloudSyncState.Synced -> colors.positive
+                    CloudSyncState.Idle -> colors.muted
+                }
+                val accountLabel = userEmail.ifBlank { "Google account" }
+                val cloudTint = colors.primarySoft to colors.primary
+                val signOutTint = colors.negativeSoft to colors.negative
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PocketSectionLabel(text = "Cloud sync")
+                    PocketCard(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)) {
+                        SettingsRow(
+                            icon = Icons.Outlined.CloudSync,
+                            iconTint = cloudTint,
+                            title = accountLabel,
+                            subtitle = syncStatusText,
+                            subtitleColor = syncStatusColor,
+                            showChevron = false,
+                            onClick = null
+                        )
+                        PocketInsetDivider(startIndent = 58.dp)
+                        SettingsRow(
+                            icon = Icons.Outlined.Sync,
+                            iconTint = cloudTint,
+                            title = "Sync now",
+                            subtitle = if (syncState is CloudSyncState.Syncing) {
+                                "Updating cloud ledger…"
+                            } else {
+                                "Push & pull latest changes"
+                            },
+                            value = if (syncState is CloudSyncState.Syncing) "…" else null,
+                            tag = "settings_sync_now_row",
+                            onClick = if (syncState is CloudSyncState.Syncing) null else onSyncNowClick
+                        )
+                        PocketInsetDivider(startIndent = 58.dp)
+                        SettingsRow(
+                            icon = Icons.Outlined.Logout,
+                            iconTint = signOutTint,
+                            title = "Sign out",
+                            titleColor = colors.negative,
+                            subtitle = "Disconnect this Google account",
+                            tag = "settings_sign_out_row",
+                            onClick = onSignOutClick
+                        )
+                    }
+                }
+            }
+
             // Appearance group
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -372,7 +449,7 @@ fun SettingsScreen(
                                     color = colors.ink
                                 )
                                 Text(
-                                    text = "100% on-device. No accounts, no tracking.",
+                                    text = "Synced privately to your Google account.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = colors.muted
                                 )
@@ -390,7 +467,9 @@ private fun SettingsRow(
     icon: ImageVector,
     iconTint: Pair<Color, Color>,
     title: String,
+    titleColor: Color = PocketTheme.colors.ink,
     subtitle: String? = null,
+    subtitleColor: Color = PocketTheme.colors.muted,
     value: String? = null,
     valueColor: Color = PocketTheme.colors.muted,
     showChevron: Boolean = true,
@@ -426,7 +505,7 @@ private fun SettingsRow(
             Text(
                 text = title,
                 style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
-                color = colors.ink,
+                color = titleColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -434,7 +513,7 @@ private fun SettingsRow(
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = colors.muted,
+                    color = subtitleColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -462,4 +541,8 @@ private fun SettingsRow(
             )
         }
     }
+}
+
+private fun formatSyncTimestamp(millis: Long): String {
+    return SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()).format(Date(millis))
 }
