@@ -14,6 +14,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -54,13 +57,21 @@ class MainActivity : ComponentActivity() {
             val credentialManager = remember { CredentialManager.create(this@MainActivity) }
             val rootPrefs by prefsRepo.userPrefs.collectAsStateWithLifecycle(initialValue = UserPrefs())
 
-            DisposableEffect(auth) {
+            val lifecycleOwner = LocalLifecycleOwner.current
+            DisposableEffect(auth, lifecycleOwner) {
                 val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
                     currentUser = firebaseAuth.currentUser
                 }
+                val lifecycleObserver = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_RESUME) {
+                        currentUser = auth.currentUser
+                    }
+                }
                 auth.addAuthStateListener(listener)
+                lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
                 onDispose {
                     auth.removeAuthStateListener(listener)
+                    lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
                 }
             }
 
@@ -134,7 +145,7 @@ class MainActivity : ComponentActivity() {
             intent?.action == ACTION_OPEN_ADD_EXPENSE
         if (shouldOpenAdd) {
             openAddExpenseTrigger.intValue += 1
-            intent?.removeExtra(EXTRA_OPEN_ADD_EXPENSE)
+            intent.removeExtra(EXTRA_OPEN_ADD_EXPENSE)
         }
     }
 

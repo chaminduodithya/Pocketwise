@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.CloudSync
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.Button
@@ -27,6 +28,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -55,8 +57,11 @@ fun AuthScreen(
 ) {
     val colors = PocketTheme.colors
     val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(activity, context) {
+        CredentialManager.create(activity ?: context)
+    }
 
     var isCheckingSession by remember { mutableStateOf(true) }
     var isLoading by remember { mutableStateOf(false) }
@@ -64,7 +69,7 @@ fun AuthScreen(
 
     LaunchedEffect(Unit) {
         attemptAutoSignIn(
-            context = context,
+            context = activity ?: context,
             credentialManager = credentialManager,
             onAuthSuccess = {
                 isCheckingSession = false
@@ -73,7 +78,10 @@ fun AuthScreen(
             onUnauthenticated = {
                 isCheckingSession = false
             },
-            scope = scope
+            scope = scope,
+            onAuthError = { message ->
+                errorMessage = message
+            }
         )
     }
 
@@ -146,13 +154,32 @@ fun AuthScreen(
             }
 
             if (errorMessage != null) {
-                Text(
-                    text = errorMessage!!,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.negative,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.testTag("auth_error_text")
-                )
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = colors.negativeSoft,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("auth_error_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.ErrorOutline,
+                            contentDescription = "Sign-in error",
+                            tint = colors.negative,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = errorMessage!!,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.negative,
+                            modifier = Modifier.testTag("auth_error_text")
+                        )
+                    }
+                }
             }
 
             Button(
@@ -160,7 +187,7 @@ fun AuthScreen(
                     errorMessage = null
                     isLoading = true
                     onGoogleSignInClicked(
-                        context = context,
+                        context = activity ?: context,
                         credentialManager = credentialManager,
                         onAuthSuccess = {
                             isLoading = false
@@ -171,8 +198,9 @@ fun AuthScreen(
                             errorMessage = message
                         },
                         scope = scope,
-                        onAuthCancelled = {
+                        onAuthCancelled = { reason ->
                             isLoading = false
+                            errorMessage = reason
                         }
                     )
                 },
