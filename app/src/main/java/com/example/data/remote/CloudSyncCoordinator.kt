@@ -48,11 +48,13 @@ class CloudSyncCoordinator(
 
         _syncState.value = CloudSyncState.Syncing
         try {
-            syncProfile(uid)
-            syncCategories(uid)
-            val txIdMap = syncTransactions(uid)
-            syncGoals(uid)
-            syncInstallments(uid, txIdMap)
+            // Firestore is the single source of truth on sync/launch.
+            // Never upload pre-existing local records or local default profile values during sync.
+            syncProfileFromCloud()
+            syncCategoriesFromCloud()
+            syncTransactionsFromCloud()
+            syncGoalsFromCloud()
+            syncInstallmentsFromCloud()
 
             onLocalDataChanged()
             val now = System.currentTimeMillis()
@@ -68,71 +70,47 @@ class CloudSyncCoordinator(
         }
     }
 
-    private suspend fun syncProfile(uid: String) {
-        val localPrefs = prefsRepo.getPrefsOnce()
+    private suspend fun syncProfileFromCloud() {
         val remoteProfile = remote.getProfile().getOrThrow()
-
         if (remoteProfile == null) {
-            val hasLocalProfileData = localPrefs.lastUpdatedMillis > 0L && (
-                localPrefs.userName.isNotBlank() ||
-                    localPrefs.bankName.isNotBlank() ||
-                    localPrefs.bankBalance > 0.0 ||
-                    localPrefs.monthlySalaryBudget > 0.0
-                )
-            if (hasLocalProfileData) {
-                remote.upsertProfile(
-                    CloudUserProfile(
-                        userId = uid,
-                        displayName = localPrefs.userName,
-                        bankName = localPrefs.bankName,
-                        bankBalance = localPrefs.bankBalance,
-                        monthlySalaryBudget = localPrefs.monthlySalaryBudget
-                    )
-                ).getOrThrow()
-            }
-        } else {
-            val remoteUpdatedMillis = remoteProfile.updatedAt?.toDate()?.time ?: 0L
-            if (localPrefs.lastUpdatedMillis == 0L || remoteUpdatedMillis > localPrefs.lastUpdatedMillis) {
-                prefsRepo.setBankBalance(remoteProfile.bankBalance, remoteProfile.bankName)
-                prefsRepo.setUserProfile(remoteProfile.displayName, remoteProfile.bankName)
-                prefsRepo.setMonthlySalaryBudget(remoteProfile.monthlySalaryBudget)
-            } else {
-                remote.upsertProfile(
-                    CloudUserProfile(
-                        userId = uid,
-                        displayName = localPrefs.userName,
-                        bankName = localPrefs.bankName,
-                        bankBalance = localPrefs.bankBalance,
-                        monthlySalaryBudget = localPrefs.monthlySalaryBudget
-                    )
-                ).getOrThrow()
-            }
+            prefsRepo.resetLocalProfile()
+            return
         }
+        val remoteUpdatedMillis = remoteProfile.updatedAt?.toDate()?.time ?: 0L
+        prefsRepo.applyCloudProfile(
+            userName = remoteProfile.displayName,
+            bankName = remoteProfile.bankName,
+            bankBalance = remoteProfile.bankBalance,
+            monthlySalaryBudget = remoteProfile.monthlySalaryBudget,
+            updatedAtMillis = remoteUpdatedMillis
+        )
     }
 
-    private suspend fun syncCategories(uid: String) {
+    private suspend fun syncCategoriesFromCloud() {
         val remoteCats = remote.fetchAllCategories().getOrThrow()
-        val remoteById = remoteCats.associateBy { it.id }
-
-        val localCats = dao.getAllCategoriesOnce().map { cat ->
-            if (cat.cloudId.isBlank()) {
-                val assigned = cat.copy(cloudId = categoryCloudIdFor(cat.name))
-                dao.updateCategory(assigned)
-                assigned
-            } else cat
+        if (remoteCats.isEmpty()) {
+            // Keep local default categories only; never push defaults to Firestore during sync.
+            return
         }
-        val localByCloudId = localCats.associateBy { it.cloudId }
 
-        // Push local categories missing in cloud
+        val remoteById = remoteCats.associateBy { it.id }
+        val localCats = dao.getAllCategoriesOnce()
+
+        // Remove stale local categories that no longer exist in Firestore.
         for (local in localCats) {
-            if (local.cloudId !in remoteById) {
-                remote.upsertCategory(local.cloudId, local.toCloud(uid)).getOrThrow()
+            if (local.cloudId.isNotBlank() && local.cloudId !in remoteById) {
+                dao.deleteCategoryByCloudId(local.cloudId)
+            } else if (local.cloudId.isBlank() && !local.isDefault) {
+                dao.deleteCustomCategoryById(local.id)
             }
         }
 
-        // Pull remote categories into Room (update existing, insert missing)
+        val remainingLocal = dao.getAllCategoriesOnce()
+        val localByCloudId = remainingLocal.filter { it.cloudId.isNotBlank() }.associateBy { it.cloudId }
+        val localByName = remainingLocal.filter { it.cloudId.isBlank() }.associateBy { it.name.lowercase() }
+
         for (cloud in remoteCats) {
-            val existing = localByCloudId[cloud.id]
+            val existing = localByCloudId[cloud.id] ?: localByName[cloud.name.lowercase()]
             val bucket = enumValues<BudgetBucket>().firstOrNull { it.name == cloud.budgetBucket }
                 ?: BudgetBucket.NEEDS
             if (existing == null) {
@@ -146,47 +124,43 @@ class CloudSyncCoordinator(
                         cloudId = cloud.id
                     )
                 )
-            } else if (existing.budgetBucket != bucket || existing.name != cloud.name || existing.iconKey != cloud.iconKey) {
+            } else {
                 dao.updateCategory(
                     existing.copy(
                         name = cloud.name,
                         iconKey = cloud.iconKey,
                         colorHex = cloud.colorHex,
                         isDefault = cloud.defaultCategory,
-                        budgetBucket = bucket
+                        budgetBucket = bucket,
+                        cloudId = cloud.id
                     )
                 )
             }
         }
     }
 
-    private suspend fun syncTransactions(uid: String): Map<Long, String> {
+    private suspend fun syncTransactionsFromCloud() {
         val remoteTxs = remote.fetchAllTransactions().getOrThrow()
         val remoteById = remoteTxs.associateBy { it.id }
+        val localTxs = dao.getAllTransactionsOnce()
 
-        val localTxs = dao.getAllTransactionsOnce().map { tx ->
-            if (tx.cloudId.isBlank()) {
-                val assigned = tx.copy(cloudId = generateTransactionCloudId())
-                dao.updateTransaction(assigned)
-                assigned
-            } else tx
-        }
-        val localByCloudId = localTxs.associateBy { it.cloudId }
-        val localIdToCloudId = mutableMapOf<Long, String>()
-
+        // Delete any local rows that are not present in Firestore (including stale old-build sample rows).
         for (local in localTxs) {
-            localIdToCloudId[local.id] = local.cloudId
-            if (local.cloudId !in remoteById) {
-                remote.upsertTransaction(local.cloudId, local.toCloud(uid)).getOrThrow()
+            if (local.cloudId.isBlank() || local.cloudId !in remoteById) {
+                dao.deleteTransactionById(local.id)
             }
         }
+
+        val localByCloudId = dao.getAllTransactionsOnce()
+            .filter { it.cloudId.isNotBlank() }
+            .associateBy { it.cloudId }
 
         for (cloud in remoteTxs) {
             val existing = localByCloudId[cloud.id]
             val txType = enumValues<TransactionType>().firstOrNull { it.name == cloud.type }
                 ?: TransactionType.EXPENSE
             if (existing == null) {
-                val newId = dao.insertTransaction(
+                dao.insertTransaction(
                     TransactionEntity(
                         title = cloud.title,
                         amount = cloud.amount,
@@ -199,7 +173,6 @@ class CloudSyncCoordinator(
                         cloudId = cloud.id
                     )
                 )
-                localIdToCloudId[newId] = cloud.id
             } else {
                 val mergedReceipt = if (isRemoteHttpUrl(cloud.receiptImageUrl)) {
                     cloud.receiptImageUrl
@@ -218,30 +191,25 @@ class CloudSyncCoordinator(
                         notes = cloud.notes
                     )
                 )
-                localIdToCloudId[existing.id] = cloud.id
             }
         }
-        return localIdToCloudId
     }
 
-    private suspend fun syncGoals(uid: String) {
+    private suspend fun syncGoalsFromCloud() {
         val remoteGoals = remote.fetchAllGoals().getOrThrow()
         val remoteById = remoteGoals.associateBy { it.id }
+        val localGoals = dao.getAllGoalsOnce()
 
-        val localGoals = dao.getAllGoalsOnce().map { goal ->
-            if (goal.cloudId.isBlank()) {
-                val assigned = goal.copy(cloudId = generateGoalCloudId())
-                dao.updateGoal(assigned)
-                assigned
-            } else goal
-        }
-        val localByCloudId = localGoals.associateBy { it.cloudId }
-
+        // Delete any local goals that are not present in Firestore (including stale old-build sample goals).
         for (local in localGoals) {
-            if (local.cloudId !in remoteById) {
-                remote.upsertGoal(local.cloudId, local.toCloud(uid)).getOrThrow()
+            if (local.cloudId.isBlank() || local.cloudId !in remoteById) {
+                dao.deleteGoalById(local.id)
             }
         }
+
+        val localByCloudId = dao.getAllGoalsOnce()
+            .filter { it.cloudId.isNotBlank() }
+            .associateBy { it.cloudId }
 
         for (cloud in remoteGoals) {
             val existing = localByCloudId[cloud.id]
@@ -279,25 +247,21 @@ class CloudSyncCoordinator(
         }
     }
 
-    private suspend fun syncInstallments(uid: String, txIdToCloudId: Map<Long, String>) {
+    private suspend fun syncInstallmentsFromCloud() {
         val remoteInsts = remote.fetchAllInstallments().getOrThrow()
         val remoteById = remoteInsts.associateBy { it.id }
+        val localInsts = dao.getAllInstallmentsOnce()
 
-        val localInsts = dao.getAllInstallmentsOnce().map { inst ->
-            if (inst.cloudId.isBlank()) {
-                val assigned = inst.copy(cloudId = generateInstallmentCloudId())
-                dao.updateInstallment(assigned)
-                assigned
-            } else inst
-        }
-        val localByCloudId = localInsts.associateBy { it.cloudId }
-
+        // Delete any local installments that are not present in Firestore.
         for (local in localInsts) {
-            if (local.cloudId !in remoteById) {
-                val linkedCloud = local.linkedTransactionId?.let { txIdToCloudId[it] }
-                remote.upsertInstallment(local.cloudId, local.toCloud(uid, linkedCloud)).getOrThrow()
+            if (local.cloudId.isBlank() || local.cloudId !in remoteById) {
+                dao.deleteInstallmentById(local.id)
             }
         }
+
+        val localByCloudId = dao.getAllInstallmentsOnce()
+            .filter { it.cloudId.isNotBlank() }
+            .associateBy { it.cloudId }
 
         for (cloud in remoteInsts) {
             val existing = localByCloudId[cloud.id]
@@ -340,6 +304,65 @@ class CloudSyncCoordinator(
                     )
                 )
             }
+        }
+    }
+
+    /**
+     * Explicit user-triggered upload used ONLY after restoring a JSON backup file from Settings.
+     * Never invoked on launch or normal sync.
+     */
+    suspend fun pushBackupRestore(): Result<Unit> = syncMutex.withLock {
+        val uid = remote.currentSignedInUidOrNull() ?: return@withLock Result.success(Unit)
+        _syncState.value = CloudSyncState.Syncing
+        try {
+            val prefs = prefsRepo.getPrefsOnce()
+            remote.upsertProfile(
+                CloudUserProfile(
+                    userId = uid,
+                    displayName = prefs.userName,
+                    bankName = prefs.bankName,
+                    bankBalance = prefs.bankBalance,
+                    monthlySalaryBudget = prefs.monthlySalaryBudget
+                )
+            ).getOrThrow()
+
+            for (cat in dao.getAllCategoriesOnce()) {
+                val withId = if (cat.cloudId.isBlank()) {
+                    val assigned = cat.copy(cloudId = categoryCloudIdFor(cat.name))
+                    dao.updateCategory(assigned)
+                    assigned
+                } else cat
+                remote.upsertCategory(withId.cloudId, withId.toCloud(uid)).getOrThrow()
+            }
+
+            for (tx in dao.getAllTransactionsOnce()) {
+                val withId = if (tx.cloudId.isBlank()) {
+                    val assigned = tx.copy(cloudId = generateTransactionCloudId())
+                    dao.updateTransaction(assigned)
+                    assigned
+                } else tx
+                remote.upsertTransaction(withId.cloudId, withId.toCloud(uid)).getOrThrow()
+            }
+
+            for (goal in dao.getAllGoalsOnce()) {
+                val withId = if (goal.cloudId.isBlank()) {
+                    val assigned = goal.copy(cloudId = generateGoalCloudId())
+                    dao.updateGoal(assigned)
+                    assigned
+                } else goal
+                remote.upsertGoal(withId.cloudId, withId.toCloud(uid)).getOrThrow()
+            }
+
+            val now = System.currentTimeMillis()
+            prefsRepo.setLastCloudSyncedMillis(now)
+            _syncState.value = CloudSyncState.Synced(now)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val friendly = e.localizedMessage?.takeIf { it.isNotBlank() } ?: "Backup sync failed."
+            _syncState.value = CloudSyncState.Error(friendly)
+            Result.failure(e)
         }
     }
 

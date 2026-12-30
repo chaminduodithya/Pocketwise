@@ -551,7 +551,7 @@ class FinanceRepository(
         prefsRepo.setUserProfile(payload.userName, payload.bankName)
         prefsRepo.setMonthlySalaryBudget(payload.monthlySalaryBudget)
         migrateUnpersistedImages()
-        syncCoordinator?.syncAllNow()
+        syncCoordinator?.pushBackupRestore()
         refreshWidget()
     }
 

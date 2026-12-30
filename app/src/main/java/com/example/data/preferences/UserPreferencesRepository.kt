@@ -128,6 +128,33 @@ class UserPreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun applyCloudProfile(
+        userName: String,
+        bankName: String,
+        bankBalance: Double,
+        monthlySalaryBudget: Double,
+        updatedAtMillis: Long
+    ) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.USER_NAME] = userName.trim()
+            prefs[Keys.BANK_NAME] = bankName.trim()
+            prefs[Keys.BANK_BALANCE] = bankBalance.coerceAtLeast(0.0)
+            prefs[Keys.MONTHLY_SALARY_BUDGET] = monthlySalaryBudget.coerceAtLeast(0.0)
+            prefs[Keys.LAST_UPDATED] = updatedAtMillis
+        }
+    }
+
+    suspend fun resetLocalProfile() {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.USER_NAME] = ""
+            prefs[Keys.BANK_NAME] = ""
+            prefs[Keys.BANK_BALANCE] = 0.0
+            prefs[Keys.MONTHLY_SALARY_BUDGET] = 0.0
+            prefs[Keys.LAST_UPDATED] = 0L
+            prefs[Keys.LAST_CLOUD_SYNCED] = 0L
+        }
+    }
+
     suspend fun setLastCloudSyncedMillis(millis: Long) {
         context.dataStore.edit { prefs ->
             prefs[Keys.LAST_CLOUD_SYNCED] = millis

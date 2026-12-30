@@ -37,6 +37,8 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -123,6 +125,14 @@ class MainActivity : ComponentActivity() {
                         openAddExpenseTrigger = openAddExpenseTrigger.intValue,
                         onAddExpenseTriggerHandled = { openAddExpenseTrigger.intValue = 0 },
                         onSignOutClick = {
+                            scope.launch(Dispatchers.IO) {
+                                val dao = AppDatabase.getInstance(app).financeDao()
+                                dao.clearTransactions()
+                                dao.clearGoals()
+                                dao.clearInstallments()
+                                dao.clearCapturedTransactions()
+                                prefsRepo.resetLocalProfile()
+                            }
                             signOutFromFirebase(
                                 credentialManager = credentialManager,
                                 scope = scope

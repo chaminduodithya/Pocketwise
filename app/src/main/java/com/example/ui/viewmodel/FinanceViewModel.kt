@@ -107,8 +107,8 @@ class FinanceViewModel(
     init {
         viewModelScope.launch {
             repository.ensureDefaultCategories()
-            repository.migrateUnpersistedImages()
             repository.syncAllNow()
+            repository.migrateUnpersistedImages()
         }
     }
 
