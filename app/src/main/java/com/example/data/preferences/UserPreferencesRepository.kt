@@ -17,12 +17,11 @@ import kotlinx.coroutines.flow.map
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "finance_prefs")
 
 data class UserPrefs(
-    val bankBalance: Double = 142500.0,
-    val bankName: String = "Commercial Bank",
-    val userName: String = "Kasun",
+    val bankBalance: Double = 0.0,
+    val bankName: String = "",
+    val userName: String = "",
     val themeMode: ThemeMode = ThemeMode.LIGHT,
-    val lastUpdatedMillis: Long = System.currentTimeMillis(),
-    val isSeeded: Boolean = false,
+    val lastUpdatedMillis: Long = 0L,
     val monthlySalaryBudget: Double = 0.0,
     val autoCaptureEnabled: Boolean = false,
     val autoCaptureAutoSave: Boolean = false,
@@ -40,7 +39,6 @@ class UserPreferencesRepository(private val context: Context) {
         val USER_NAME = stringPreferencesKey("user_name")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val LAST_UPDATED = longPreferencesKey("last_updated")
-        val IS_SEEDED = booleanPreferencesKey("is_seeded")
         val MONTHLY_SALARY_BUDGET = doublePreferencesKey("monthly_salary_budget")
         val AUTO_CAPTURE_ENABLED = booleanPreferencesKey("auto_capture_enabled")
         val AUTO_CAPTURE_AUTO_SAVE = booleanPreferencesKey("auto_capture_auto_save")
@@ -52,14 +50,13 @@ class UserPreferencesRepository(private val context: Context) {
 
     val userPrefs: Flow<UserPrefs> = context.dataStore.data.map { prefs ->
         UserPrefs(
-            bankBalance = prefs[Keys.BANK_BALANCE] ?: 142500.0,
-            bankName = prefs[Keys.BANK_NAME] ?: "Commercial Bank",
-            userName = prefs[Keys.USER_NAME] ?: "Kasun",
+            bankBalance = prefs[Keys.BANK_BALANCE] ?: 0.0,
+            bankName = prefs[Keys.BANK_NAME] ?: "",
+            userName = prefs[Keys.USER_NAME] ?: "",
             themeMode = runCatching {
                 ThemeMode.valueOf(prefs[Keys.THEME_MODE] ?: ThemeMode.LIGHT.name)
             }.getOrDefault(ThemeMode.LIGHT),
-            lastUpdatedMillis = prefs[Keys.LAST_UPDATED] ?: System.currentTimeMillis(),
-            isSeeded = prefs[Keys.IS_SEEDED] ?: false,
+            lastUpdatedMillis = prefs[Keys.LAST_UPDATED] ?: 0L,
             monthlySalaryBudget = (prefs[Keys.MONTHLY_SALARY_BUDGET] ?: 0.0).coerceAtLeast(0.0),
             autoCaptureEnabled = prefs[Keys.AUTO_CAPTURE_ENABLED] ?: false,
             autoCaptureAutoSave = prefs[Keys.AUTO_CAPTURE_AUTO_SAVE] ?: false,
@@ -128,16 +125,6 @@ class UserPreferencesRepository(private val context: Context) {
             prefs[Keys.AUTO_CAPTURE_SMS] = sms
             prefs[Keys.AUTO_CAPTURE_BANKS] = banks
             prefs[Keys.AUTO_CAPTURE_WALLETS] = wallets
-        }
-    }
-
-    suspend fun markSeeded() {
-        context.dataStore.edit { prefs ->
-            prefs[Keys.IS_SEEDED] = true
-            if (prefs[Keys.BANK_BALANCE] == null) {
-                prefs[Keys.BANK_BALANCE] = 142500.0
-            }
-            prefs[Keys.LAST_UPDATED] = System.currentTimeMillis()
         }
     }
 

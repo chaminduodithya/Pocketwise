@@ -113,8 +113,8 @@ object BackupAndExportManager {
     fun parseBackupJson(rawJson: String): Result<BackupPayload> = runCatching {
         val root = JSONObject(rawJson)
         val bankBalance = root.optDouble("bankBalance", 0.0)
-        val bankName = root.optString("bankName", "Commercial Bank")
-        val userName = root.optString("userName", "Kasun")
+        val bankName = root.optString("bankName", "")
+        val userName = root.optString("userName", "")
         val monthlySalaryBudget = root.optDouble("monthlySalaryBudget", 0.0).coerceAtLeast(0.0)
 
         val txList = mutableListOf<TransactionEntity>()

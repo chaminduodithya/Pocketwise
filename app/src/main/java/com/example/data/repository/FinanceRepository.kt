@@ -18,14 +18,12 @@ import com.example.ui.theme.ThemeMode
 import com.example.util.BackupPayload
 import com.example.util.BankNotificationParser
 import com.example.util.BnplCalculator
-import com.example.util.HotlinkedImages
 import com.example.util.ImageStorageHelper
 import com.example.util.LkrFormatter
 import com.example.widget.refreshPocketwiseWidgets
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import java.util.Calendar
 import java.util.UUID
 import kotlin.math.abs
 
@@ -48,28 +46,11 @@ class FinanceRepository(
     val pendingInstallments: Flow<List<InstallmentEntity>> = dao.observePendingInstallments()
     val userPrefs: Flow<UserPrefs> = prefsRepo.userPrefs
 
-    suspend fun ensureSeeded() {
-        val prefs = prefsRepo.getPrefsOnce()
-        if (prefs.isSeeded) return
-
+    suspend fun ensureDefaultCategories() {
         val existingCategories = dao.getAllCategoriesOnce()
         if (existingCategories.isEmpty()) {
             dao.insertCategories(defaultCategories())
         }
-
-        val existingTransactions = dao.getAllTransactionsOnce()
-        if (existingTransactions.isEmpty()) {
-            dao.insertTransactions(initialSeedTransactions())
-        }
-
-        val existingGoals = dao.getAllGoalsOnce()
-        if (existingGoals.isEmpty()) {
-            dao.insertGoals(initialSeedGoals())
-        }
-
-        prefsRepo.setBankBalance(142500.0, "Commercial Bank")
-        prefsRepo.markSeeded()
-        refreshWidget()
     }
 
     private suspend fun refreshWidget() {
@@ -569,7 +550,6 @@ class FinanceRepository(
         prefsRepo.setBankBalance(payload.bankBalance, payload.bankName)
         prefsRepo.setUserProfile(payload.userName, payload.bankName)
         prefsRepo.setMonthlySalaryBudget(payload.monthlySalaryBudget)
-        prefsRepo.markSeeded()
         migrateUnpersistedImages()
         syncCoordinator?.syncAllNow()
         refreshWidget()
@@ -585,292 +565,6 @@ class FinanceRepository(
         CategoryEntity(name = "Entertainment", iconKey = "entertainment", colorHex = 0xFF3E4947L, isDefault = true, budgetBucket = BudgetBucket.WANTS),
         CategoryEntity(name = "Other", iconKey = "other", colorHex = 0xFF6E7977L, isDefault = true, budgetBucket = BudgetBucket.WANTS)
     )
-
-    private fun initialSeedTransactions(): List<TransactionEntity> {
-        fun calDaysAgo(daysAgo: Int, hour: Int, minute: Int): Long {
-            return Calendar.getInstance().apply {
-                add(Calendar.DAY_OF_YEAR, -daysAgo)
-                set(Calendar.HOUR_OF_DAY, hour)
-                set(Calendar.MINUTE, minute)
-                set(Calendar.SECOND, 0)
-            }.timeInMillis
-        }
-
-        fun calMonthsAgo(monthsAgo: Int, dayOfMonth: Int, hour: Int): Long {
-            return Calendar.getInstance().apply {
-                add(Calendar.MONTH, -monthsAgo)
-                val maxDay = getActualMaximum(Calendar.DAY_OF_MONTH)
-                set(Calendar.DAY_OF_MONTH, dayOfMonth.coerceAtMost(maxDay))
-                set(Calendar.HOUR_OF_DAY, hour)
-                set(Calendar.MINUTE, 15)
-                set(Calendar.SECOND, 0)
-            }.timeInMillis
-        }
-
-        // Current month transactions (matching the HTML figures: Income +85,000, Spent 34,250)
-        val currentMonthList = listOf(
-            TransactionEntity(
-                title = "Keells Super Groceries",
-                amount = 8450.0,
-                type = TransactionType.EXPENSE,
-                categoryName = "Food",
-                paymentMethod = "Debit Card",
-                timestamp = calDaysAgo(0, 11, 42),
-                receiptImageUri = HotlinkedImages.RECEIPT_SAMPLE,
-                notes = "Weekly groceries & pantry essentials - Colombo 03"
-            ),
-            TransactionEntity(
-                title = "Salary - Virtusa SL",
-                amount = 85000.0,
-                type = TransactionType.INCOME,
-                categoryName = "Salary",
-                paymentMethod = "Bank Transfer",
-                timestamp = calDaysAgo(1, 9, 15),
-                notes = "Direct salary deposit"
-            ),
-            TransactionEntity(
-                title = "Uber Ride - Colombo 03",
-                amount = 1250.0,
-                type = TransactionType.EXPENSE,
-                categoryName = "Transport",
-                paymentMethod = "Commercial Bank",
-                timestamp = calDaysAgo(1, 19, 50)
-            ),
-            TransactionEntity(
-                title = "CEB Electricity Bill",
-                amount = 6200.0,
-                type = TransactionType.EXPENSE,
-                categoryName = "Bills",
-                paymentMethod = "Bank Transfer",
-                timestamp = calDaysAgo(4, 15, 20)
-            ),
-            TransactionEntity(
-                title = "Java Lounge Coffee & Snack",
-                amount = 1890.0,
-                type = TransactionType.EXPENSE,
-                categoryName = "Food",
-                paymentMethod = "Digital Wallet",
-                timestamp = calDaysAgo(4, 10, 4)
-            ),
-            TransactionEntity(
-                title = "Bus Fare to Pettah & Reload",
-                amount = 480.0,
-                type = TransactionType.EXPENSE,
-                categoryName = "Transport",
-                paymentMethod = "Cash",
-                timestamp = calDaysAgo(5, 8, 12)
-            ),
-            TransactionEntity(
-                title = "Dialog Home Broadband",
-                amount = 3490.0,
-                type = TransactionType.EXPENSE,
-                categoryName = "Bills",
-                paymentMethod = "LANKAQR",
-                timestamp = calDaysAgo(7, 14, 10)
-            ),
-            TransactionEntity(
-                title = "Cargills Food City & Produce",
-                amount = 4060.0,
-                type = TransactionType.EXPENSE,
-                categoryName = "Food",
-                paymentMethod = "Debit Card",
-                timestamp = calDaysAgo(9, 18, 30)
-            ),
-            TransactionEntity(
-                title = "Odel Essentials & Apparel",
-                amount = 3450.0,
-                type = TransactionType.EXPENSE,
-                categoryName = "Shopping",
-                paymentMethod = "Debit Card",
-                timestamp = calDaysAgo(11, 16, 45)
-            ),
-            TransactionEntity(
-                title = "PickMe Commute Pass",
-                amount = 3070.0,
-                type = TransactionType.EXPENSE,
-                categoryName = "Transport",
-                paymentMethod = "Digital Wallet",
-                timestamp = calDaysAgo(13, 9, 5)
-            ),
-            TransactionEntity(
-                title = "Scope Cinemas & Dinner",
-                amount = 1910.0,
-                type = TransactionType.EXPENSE,
-                categoryName = "Entertainment",
-                paymentMethod = "Debit Card",
-                timestamp = calDaysAgo(15, 20, 15)
-            )
-        )
-
-        // Ensure current-month total stays cleanly aligned even early in the month:
-        // If calDaysAgo pushed any item to previous month, keep all current-month items in current month
-        val nowCal = Calendar.getInstance()
-        val curYear = nowCal.get(Calendar.YEAR)
-        val curMonth = nowCal.get(Calendar.MONTH)
-        val normalizedCurrent = currentMonthList.mapIndexed { idx, tx ->
-            val c = Calendar.getInstance().apply { timeInMillis = tx.timestamp }
-            if (c.get(Calendar.YEAR) != curYear || c.get(Calendar.MONTH) != curMonth) {
-                val safeDay = (nowCal.get(Calendar.DAY_OF_MONTH) - idx).coerceAtLeast(1)
-                c.set(Calendar.YEAR, curYear)
-                c.set(Calendar.MONTH, curMonth)
-                c.set(Calendar.DAY_OF_MONTH, safeDay)
-                tx.copy(timestamp = c.timeInMillis)
-            } else {
-                tx
-            }
-        }
-
-        // Past 5 months history so 6-Month Income vs Expense chart & Month comparison work out-of-the-box
-        val historyList = listOf(
-            // 1 month ago (Income 85,000, Expense 39,100)
-            TransactionEntity(
-                title = "Monthly Salary - Virtusa SL",
-                amount = 85000.0,
-                type = TransactionType.INCOME,
-                categoryName = "Salary",
-                paymentMethod = "Bank Transfer",
-                timestamp = calMonthsAgo(1, 25, 9)
-            ),
-            TransactionEntity(
-                title = "Groceries & Household",
-                amount = 16200.0,
-                type = TransactionType.EXPENSE,
-                categoryName = "Food",
-                paymentMethod = "Debit Card",
-                timestamp = calMonthsAgo(1, 14, 18)
-            ),
-            TransactionEntity(
-                title = "Utilities & Fiber Internet",
-                amount = 15600.0,
-                type = TransactionType.EXPENSE,
-                categoryName = "Bills",
-                paymentMethod = "Bank Transfer",
-                timestamp = calMonthsAgo(1, 10, 11)
-            ),
-            TransactionEntity(
-                title = "Commute & Fuel",
-                amount = 7300.0,
-                type = TransactionType.EXPENSE,
-                categoryName = "Transport",
-                paymentMethod = "LANKAQR",
-                timestamp = calMonthsAgo(1, 5, 8)
-            ),
-            // 2 months ago (Income 85,000, Expense 39,000)
-            TransactionEntity(
-                title = "Monthly Salary - Virtusa SL",
-                amount = 85000.0,
-                type = TransactionType.INCOME,
-                categoryName = "Salary",
-                paymentMethod = "Bank Transfer",
-                timestamp = calMonthsAgo(2, 25, 9)
-            ),
-            TransactionEntity(
-                title = "Supermarket & Dining",
-                amount = 21000.0,
-                type = TransactionType.EXPENSE,
-                categoryName = "Food",
-                paymentMethod = "Debit Card",
-                timestamp = calMonthsAgo(2, 16, 17)
-            ),
-            TransactionEntity(
-                title = "Utility Bills & Medical",
-                amount = 18000.0,
-                type = TransactionType.EXPENSE,
-                categoryName = "Bills",
-                paymentMethod = "Bank Transfer",
-                timestamp = calMonthsAgo(2, 9, 14)
-            ),
-            // 3 months ago (Income 85,000, Expense 45,000)
-            TransactionEntity(
-                title = "Monthly Salary - Virtusa SL",
-                amount = 85000.0,
-                type = TransactionType.INCOME,
-                categoryName = "Salary",
-                paymentMethod = "Bank Transfer",
-                timestamp = calMonthsAgo(3, 25, 9)
-            ),
-            TransactionEntity(
-                title = "Family Groceries & Dining",
-                amount = 24500.0,
-                type = TransactionType.EXPENSE,
-                categoryName = "Food",
-                paymentMethod = "Debit Card",
-                timestamp = calMonthsAgo(3, 18, 19)
-            ),
-            TransactionEntity(
-                title = "Annual Insurance & Bills",
-                amount = 20500.0,
-                type = TransactionType.EXPENSE,
-                categoryName = "Bills",
-                paymentMethod = "Bank Transfer",
-                timestamp = calMonthsAgo(3, 11, 10)
-            ),
-            // 4 months ago (Income 85,000, Expense 38,000)
-            TransactionEntity(
-                title = "Monthly Salary - Virtusa SL",
-                amount = 85000.0,
-                type = TransactionType.INCOME,
-                categoryName = "Salary",
-                paymentMethod = "Bank Transfer",
-                timestamp = calMonthsAgo(4, 25, 9)
-            ),
-            TransactionEntity(
-                title = "Monthly Living & Transport",
-                amount = 38000.0,
-                type = TransactionType.EXPENSE,
-                categoryName = "Food",
-                paymentMethod = "Debit Card",
-                timestamp = calMonthsAgo(4, 15, 16)
-            ),
-            // 5 months ago (Income 85,000, Expense 42,000)
-            TransactionEntity(
-                title = "Monthly Salary - Virtusa SL",
-                amount = 85000.0,
-                type = TransactionType.INCOME,
-                categoryName = "Salary",
-                paymentMethod = "Bank Transfer",
-                timestamp = calMonthsAgo(5, 25, 9)
-            ),
-            TransactionEntity(
-                title = "Monthly Expenses & Bills",
-                amount = 42000.0,
-                type = TransactionType.EXPENSE,
-                categoryName = "Bills",
-                paymentMethod = "Bank Transfer",
-                timestamp = calMonthsAgo(5, 12, 13)
-            )
-        )
-
-        return normalizedCurrent + historyList
-    }
-
-    private fun initialSeedGoals(): List<SavingsGoalEntity> {
-        val now = System.currentTimeMillis()
-        return listOf(
-            SavingsGoalEntity(
-                name = "Wireless ANC Headphones",
-                targetAmount = 12900.0,
-                allocatedAmount = 0.0,
-                storeUrl = "https://www.daraz.lk/",
-                storeLabel = "Daraz Online Store",
-                imageUri = HotlinkedImages.GOAL_HEADPHONES_CARD,
-                notes = "Buy for daily remote work and commuting on Route 138 (Maharagama - Pettah)",
-                createdAt = now - 12L * 24 * 60 * 60 * 1000,
-                isPurchased = false
-            ),
-            SavingsGoalEntity(
-                name = "Modern Slim Workstation Laptop",
-                targetAmount = 185000.0,
-                allocatedAmount = 0.0,
-                storeUrl = "https://www.takas.lk/",
-                storeLabel = "Takas Tech Mart",
-                imageUri = HotlinkedImages.GOAL_LAPTOP_CARD,
-                notes = "Upgrade mobile dev workstation for client projects",
-                createdAt = now - 25L * 24 * 60 * 60 * 1000,
-                isPurchased = false
-            )
-        )
-    }
 
     companion object {
         internal fun bankBalanceEffect(transaction: TransactionEntity): Double {

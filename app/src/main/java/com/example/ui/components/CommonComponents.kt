@@ -100,7 +100,7 @@ fun ProfileAvatar(
     ) {
         Image(
             painter = painterResource(id = R.drawable.img_profile_avatar_minimal_1795417639564),
-            contentDescription = "$userName profile avatar",
+            contentDescription = "${userName.ifBlank { "Your" }} profile avatar",
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .size(38.dp)

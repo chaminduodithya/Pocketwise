@@ -73,18 +73,26 @@ class CloudSyncCoordinator(
         val remoteProfile = remote.getProfile().getOrThrow()
 
         if (remoteProfile == null) {
-            remote.upsertProfile(
-                CloudUserProfile(
-                    userId = uid,
-                    displayName = localPrefs.userName,
-                    bankName = localPrefs.bankName,
-                    bankBalance = localPrefs.bankBalance,
-                    monthlySalaryBudget = localPrefs.monthlySalaryBudget
+            val hasLocalProfileData = localPrefs.lastUpdatedMillis > 0L && (
+                localPrefs.userName.isNotBlank() ||
+                    localPrefs.bankName.isNotBlank() ||
+                    localPrefs.bankBalance > 0.0 ||
+                    localPrefs.monthlySalaryBudget > 0.0
                 )
-            ).getOrThrow()
+            if (hasLocalProfileData) {
+                remote.upsertProfile(
+                    CloudUserProfile(
+                        userId = uid,
+                        displayName = localPrefs.userName,
+                        bankName = localPrefs.bankName,
+                        bankBalance = localPrefs.bankBalance,
+                        monthlySalaryBudget = localPrefs.monthlySalaryBudget
+                    )
+                ).getOrThrow()
+            }
         } else {
             val remoteUpdatedMillis = remoteProfile.updatedAt?.toDate()?.time ?: 0L
-            if (remoteUpdatedMillis > localPrefs.lastUpdatedMillis) {
+            if (localPrefs.lastUpdatedMillis == 0L || remoteUpdatedMillis > localPrefs.lastUpdatedMillis) {
                 prefsRepo.setBankBalance(remoteProfile.bankBalance, remoteProfile.bankName)
                 prefsRepo.setUserProfile(remoteProfile.displayName, remoteProfile.bankName)
                 prefsRepo.setMonthlySalaryBudget(remoteProfile.monthlySalaryBudget)

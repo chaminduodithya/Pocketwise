@@ -28,8 +28,8 @@ internal fun sanitizeValidFirestoreId(raw: String, fallbackPrefix: String): Stri
 data class CloudUserProfile(
     @DocumentId val id: String = "",
     val userId: String = "",
-    val displayName: String = "Kasun",
-    val bankName: String = "Commercial Bank",
+    val displayName: String = "",
+    val bankName: String = "",
     val bankBalance: Double = 0.0,
     val monthlySalaryBudget: Double = 0.0,
     val currency: String = "LKR",
@@ -38,8 +38,8 @@ data class CloudUserProfile(
 ) {
     fun toCreateMap(ownerUid: String): Map<String, Any> = mapOf(
         "userId" to ownerUid,
-        "displayName" to displayName.trim().ifBlank { "Pocketwise User" }.take(60),
-        "bankName" to bankName.trim().ifBlank { "Primary Bank" }.take(80),
+        "displayName" to displayName.trim().ifBlank { "User" }.take(60),
+        "bankName" to bankName.trim().ifBlank { "Bank" }.take(80),
         "bankBalance" to bankBalance.coerceIn(0.0, MAX_AMOUNT),
         "monthlySalaryBudget" to monthlySalaryBudget.coerceIn(0.0, MAX_AMOUNT),
         "currency" to "LKR",
@@ -48,8 +48,8 @@ data class CloudUserProfile(
     )
 
     fun toUpdateMap(): Map<String, Any> = mapOf(
-        "displayName" to displayName.trim().ifBlank { "Pocketwise User" }.take(60),
-        "bankName" to bankName.trim().ifBlank { "Primary Bank" }.take(80),
+        "displayName" to displayName.trim().ifBlank { "User" }.take(60),
+        "bankName" to bankName.trim().ifBlank { "Bank" }.take(80),
         "bankBalance" to bankBalance.coerceIn(0.0, MAX_AMOUNT),
         "monthlySalaryBudget" to monthlySalaryBudget.coerceIn(0.0, MAX_AMOUNT),
         "currency" to "LKR",

@@ -128,8 +128,8 @@ export function createPocketwiseMcpServer(): McpServer {
 
         return ok({
           currency: "LKR",
-          displayName: profile.displayName ?? "Pocketwise User",
-          bankName: profile.bankName ?? "Primary Bank",
+          displayName: profile.displayName ?? "",
+          bankName: profile.bankName ?? "",
           bankBalance: typeof profile.bankBalance === "number" ? profile.bankBalance : 0,
           monthlySalaryBudget:
             typeof profile.monthlySalaryBudget === "number" ? profile.monthlySalaryBudget : 0,
@@ -563,17 +563,6 @@ export function createPocketwiseMcpServer(): McpServer {
             monthlySalaryBudget: 0,
             updatedAt: FieldValue.serverTimestamp(),
           });
-        } else {
-          await userRef.set({
-            userId: allowedUserUid,
-            displayName: "Pocketwise User",
-            bankName: "Primary Bank",
-            bankBalance: 0,
-            monthlySalaryBudget: 0,
-            currency: "LKR",
-            createdAt: FieldValue.serverTimestamp(),
-            updatedAt: FieldValue.serverTimestamp(),
-          });
         }
 
         return ok({
@@ -627,12 +616,12 @@ export function createPocketwiseMcpServer(): McpServer {
               displayName ??
               (typeof existing.displayName === "string" && existing.displayName.trim().length > 0
                 ? existing.displayName
-                : "Pocketwise User"),
+                : "User"),
             bankName:
               bankName ??
               (typeof existing.bankName === "string" && existing.bankName.trim().length > 0
                 ? existing.bankName
-                : "Primary Bank"),
+                : "Bank"),
             bankBalance:
               bankBalance ??
               (typeof existing.bankBalance === "number" ? existing.bankBalance : 0),
@@ -667,6 +656,47 @@ export function createPocketwiseMcpServer(): McpServer {
         });
       } catch (err) {
         return fail(err instanceof Error ? err.message : "Failed to update profile.");
+      }
+    }
+  );
+
+  server.tool(
+    "delete_goal",
+    "Delete a single Pocketwise savings goal by its document ID.",
+    {
+      goalId: z
+        .string()
+        .min(1)
+        .max(128)
+        .regex(/^[a-zA-Z0-9_-]+$/, "Invalid goal ID format"),
+    },
+    async ({ goalId }) => {
+      try {
+        const db = getPocketwiseDb();
+        const { allowedUserUid } = getConfig();
+        const goalRef = db.collection("users").doc(allowedUserUid).collection("goals").doc(goalId);
+
+        const result = await db.runTransaction(async (txn) => {
+          const snap = await txn.get(goalRef);
+          if (!snap.exists) {
+            throw new Error(`Goal '${goalId}' not found.`);
+          }
+          const data = snap.data()!;
+          txn.delete(goalRef);
+          return {
+            name: typeof data.name === "string" ? data.name : "",
+            targetAmount: typeof data.targetAmount === "number" ? data.targetAmount : 0,
+            allocatedAmount: typeof data.allocatedAmount === "number" ? data.allocatedAmount : 0,
+          };
+        });
+
+        return ok({
+          deleted: true,
+          goalId,
+          ...result,
+        });
+      } catch (err) {
+        return fail(err instanceof Error ? err.message : "Failed to delete goal.");
       }
     }
   );

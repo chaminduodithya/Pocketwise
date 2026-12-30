@@ -22,26 +22,6 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-object HotlinkedImages {
-    const val PROFILE_AVATAR =
-        "https://lh3.googleusercontent.com/aida-public/AB6AXuBaSno2O6eMie8HTvLAsPvo0BUJoorRn3zjDWLVPkvYLlEfgeaaPeh3m-X4srX44y8u8bu-JvPB5tSxLwKls7pP2vAhiDxnEgfUZS14EuR4hYpDmwoZmyZ_v2jekGyvd54UBMTR9q5hwKc8-35vxy8ugRrnyc8Vw3BYs0RVE0zRLwletE3dlEX5bl8GL5BxJRwTnkJ9wUoyX1rl7AEoDDv16Vz8VjQLkBxCh3nFtdQ"
-
-    const val RECEIPT_SAMPLE =
-        "https://lh3.googleusercontent.com/aida-public/AB6AXuDJiWOdCF2BrA5o1XhhlvwLh0sK-OwXId8Hd_Qfr9eLzlxwoCADJ8VtDWI6MLTtWIKy03a6k8aXqXNVoTsukEl1Y6wEfvVBUcxtLdGT0QwgxZOIexLrCxVeUA0H6lRmHGqj_9FINfw1ABJKcRdmoHVEycBguw7Shpa7CTg-v6shSHh9z3VZZDV1rdDqPFh2r6M6uKlMYX2tIHaXdly29M5Ch1M8JdcRRQvCSAS1OMQ"
-
-    const val GOAL_HEADPHONES_PREVIEW =
-        "https://lh3.googleusercontent.com/aida-public/AB6AXuCTSn2GTQQbB8VxG30N4vbuHn2ck__XrIGd-nPXbofOIaOLJ4lhkDLsjludDBzp3iUotbXO_0BjactzAppTM86h8FKTiUd4NgPZjL49FNVLEeK6dBqn09EX4IlUxBJTYH4XmJuBNfoq-Jeo6TR3BYkO0O9CwSeas7GGYy3X9jzwRbQsHjH8vdO5dL0oZfmPEQB9SwzcN3HaMfto5Zma2_O0vvN_xcYD7i0UFUCAp7Q"
-
-    const val GOAL_HEADPHONES_CARD =
-        "https://lh3.googleusercontent.com/aida-public/AB6AXuDUz_znBy794zIr2pegEFzWkXcoVXoK4icSvKx37Y0yndb-veUAgFKguMj_HAUVKdjwlzEev1-vHPtbMZ_G4VfTwd4V2NY8nbcZEEXGQzXruf-ExPmKMa0lAglXgKql9UXfFaykyERKy8hlJiX7JOGeZhFkwvCE5gsOr92Jfs7-aQsZ6RvVfVUWiRh4SxT1Mn9GflL0FNDY2pdGV3CcNyk0igSegDEei8aOKIE02r4"
-
-    const val GOAL_LAPTOP_CARD =
-        "https://lh3.googleusercontent.com/aida-public/AB6AXuA1KmTJt3kzKSSNJbP9GpXt2XyWcBt9lzsEUxxJ1kIXce7rdutHc1vfgcsXjNN3ClN2_e1twdiCbB2L98R16wLZqml6TUG-wNcbQT0s47qQ_qUq8idjNdbt5vJjn1M5jIxoQVlLUCpMOedG4Bk6muULRHzacIow6P0pTh8EKt00_gYM6mUFAmTJkL7ZyldrHPAscreVVWsyA8vplNOivOPOjRznqkc0ikjG3_RhyHQ"
-
-    const val HOME_INSIGHT_DESK =
-        "https://lh3.googleusercontent.com/aida-public/AB6AXuDMrsYsas2Rv0U90taayDULhsvpgu69gmaVjIZlqof-QKZ7tkRw_ayXNc22v1luDAlvkX7PAhaKDZet7m-9FYD5jxWkDEUIG7Yx36-VHyQTCE5u6e1iUNlqCAPbcb701Gz675jsPFAXt4b6yqHIaNOqhLsnYm83mNpMaPPS0AMr1XkKGaQ9gjeEaMa0bn2COsQOFc-oJOZ4Y2Hoahdd7vzyKrlfxm71y0IptE9kaCs"
-}
-
 object LkrFormatter {
     private val symbols = DecimalFormatSymbols(Locale.US).apply {
         groupingSeparator = ','

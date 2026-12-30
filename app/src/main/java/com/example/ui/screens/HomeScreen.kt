@@ -102,10 +102,11 @@ fun HomeScreen(
 
     val lastTx = state.recentTransactions.firstOrNull()
     val balanceContext = remember(lastTx, state.userPrefs.bankName, state.userPrefs.lastUpdatedMillis) {
-        if (lastTx != null) {
-            "after ${lastTx.title}, ${DateFormatters.formatMuseDay(lastTx.timestamp)}"
-        } else {
-            "${state.userPrefs.bankName} · ${DateFormatters.formatUpdatedTimestamp(state.userPrefs.lastUpdatedMillis)}"
+        when {
+            lastTx != null -> "after ${lastTx.title}, ${DateFormatters.formatMuseDay(lastTx.timestamp)}"
+            state.userPrefs.lastUpdatedMillis <= 0L -> "Tap balance to set your starting amount"
+            state.userPrefs.bankName.isBlank() -> DateFormatters.formatUpdatedTimestamp(state.userPrefs.lastUpdatedMillis)
+            else -> "${state.userPrefs.bankName} · ${DateFormatters.formatUpdatedTimestamp(state.userPrefs.lastUpdatedMillis)}"
         }
     }
 
