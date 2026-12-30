@@ -12,6 +12,7 @@ Stateless **Streamable HTTP** MCP server that connects **Meta Muse AI** to your 
 - `list_categories` — Lists categories and 50/30/20 buckets
 - `delete_transaction` — Deletes a transaction by ID and reverts its bank balance effect
 - `reset_all_data` — Deletes all transactions, goals, and installments and resets balance/budget to 0 (requires `confirm: true`)
+- `update_profile` — Updates optional `displayName`, `bankName`, `bankBalance`, and `monthlySalaryBudget` fields on the user profile
 
 ## Deploy to Vercel (Free, No Card)
 

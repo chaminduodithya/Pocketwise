@@ -591,5 +591,85 @@ export function createPocketwiseMcpServer(): McpServer {
     }
   );
 
+  server.tool(
+    "update_profile",
+    "Update the configured user's Pocketwise profile document in Firestore (displayName, bankName, bankBalance, monthlySalaryBudget). At least one field is required.",
+    {
+      displayName: z.string().trim().min(1).max(60).optional(),
+      bankName: z.string().trim().min(1).max(80).optional(),
+      bankBalance: z.number().finite().min(0).max(1_000_000_000).optional(),
+      monthlySalaryBudget: z.number().finite().min(0).max(1_000_000_000).optional(),
+    },
+    async ({ displayName, bankName, bankBalance, monthlySalaryBudget }) => {
+      const updates: Record<string, unknown> = {};
+      if (displayName !== undefined) updates.displayName = displayName;
+      if (bankName !== undefined) updates.bankName = bankName;
+      if (bankBalance !== undefined) updates.bankBalance = bankBalance;
+      if (monthlySalaryBudget !== undefined) updates.monthlySalaryBudget = monthlySalaryBudget;
+
+      if (Object.keys(updates).length === 0) {
+        return fail(
+          "Provide at least one field to update: displayName, bankName, bankBalance, or monthlySalaryBudget."
+        );
+      }
+
+      try {
+        const db = getPocketwiseDb();
+        const { allowedUserUid } = getConfig();
+        const userRef = db.collection("users").doc(allowedUserUid);
+
+        const updatedProfile = await db.runTransaction(async (txn) => {
+          const snap = await txn.get(userRef);
+          const existing = snap.data() ?? {};
+
+          const merged = {
+            displayName:
+              displayName ??
+              (typeof existing.displayName === "string" && existing.displayName.trim().length > 0
+                ? existing.displayName
+                : "Pocketwise User"),
+            bankName:
+              bankName ??
+              (typeof existing.bankName === "string" && existing.bankName.trim().length > 0
+                ? existing.bankName
+                : "Primary Bank"),
+            bankBalance:
+              bankBalance ??
+              (typeof existing.bankBalance === "number" ? existing.bankBalance : 0),
+            monthlySalaryBudget:
+              monthlySalaryBudget ??
+              (typeof existing.monthlySalaryBudget === "number"
+                ? existing.monthlySalaryBudget
+                : 0),
+            currency: "LKR",
+          };
+
+          if (snap.exists) {
+            txn.update(userRef, {
+              ...updates,
+              updatedAt: FieldValue.serverTimestamp(),
+            });
+          } else {
+            txn.set(userRef, {
+              userId: allowedUserUid,
+              ...merged,
+              createdAt: FieldValue.serverTimestamp(),
+              updatedAt: FieldValue.serverTimestamp(),
+            });
+          }
+
+          return merged;
+        });
+
+        return ok({
+          updated: true,
+          profile: updatedProfile,
+        });
+      } catch (err) {
+        return fail(err instanceof Error ? err.message : "Failed to update profile.");
+      }
+    }
+  );
+
   return server;
 }
