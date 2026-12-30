@@ -10,6 +10,8 @@ Stateless **Streamable HTTP** MCP server that connects **Meta Muse AI** to your 
 - `list_installments` — Upcoming or all Koko & Mintpay installments
 - `mark_installment_paid` — Marks an installment paid, logs the expense, and updates balance atomically
 - `list_categories` — Lists categories and 50/30/20 buckets
+- `delete_transaction` — Deletes a transaction by ID and reverts its bank balance effect
+- `reset_all_data` — Deletes all transactions, goals, and installments and resets balance/budget to 0 (requires `confirm: true`)
 
 ## Deploy to Vercel (Free, No Card)
 

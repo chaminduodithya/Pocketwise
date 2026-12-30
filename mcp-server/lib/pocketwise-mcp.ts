@@ -1,6 +1,10 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { randomUUID } from "node:crypto";
-import { FieldValue } from "firebase-admin/firestore";
+import {
+  FieldValue,
+  type CollectionReference,
+  type Firestore,
+} from "firebase-admin/firestore";
 import { z } from "zod";
 import { getConfig, getPocketwiseDb } from "./firebase.js";
 
@@ -36,6 +40,26 @@ function monthRangeMillis(year: number, monthZeroBased: number): { start: number
   const start = Date.UTC(year, monthZeroBased, 1, 0, 0, 0, 0);
   const end = Date.UTC(year, monthZeroBased + 1, 1, 0, 0, 0, 0);
   return { start, end };
+}
+
+async function deleteCollectionInBatches(
+  db: Firestore,
+  collectionRef: CollectionReference,
+  batchSize = 400
+): Promise<number> {
+  let deleted = 0;
+  while (true) {
+    const snap = await collectionRef.limit(batchSize).get();
+    if (snap.empty) break;
+    const batch = db.batch();
+    for (const doc of snap.docs) {
+      batch.delete(doc.ref);
+    }
+    await batch.commit();
+    deleted += snap.size;
+    if (snap.size < batchSize) break;
+  }
+  return deleted;
 }
 
 export function createPocketwiseMcpServer(): McpServer {
@@ -438,6 +462,131 @@ export function createPocketwiseMcpServer(): McpServer {
         return ok({ count: categories.length, categories });
       } catch (err) {
         return fail(err instanceof Error ? err.message : "Failed to list categories.");
+      }
+    }
+  );
+
+  server.tool(
+    "delete_transaction",
+    "Delete a single Pocketwise transaction by its document ID and revert its effect on bank balance (Cash transactions do not change bank balance).",
+    {
+      transactionId: z
+        .string()
+        .min(1)
+        .max(128)
+        .regex(/^[a-zA-Z0-9_-]+$/, "Invalid transaction ID format"),
+    },
+    async ({ transactionId }) => {
+      try {
+        const db = getPocketwiseDb();
+        const { allowedUserUid } = getConfig();
+        const userRef = db.collection("users").doc(allowedUserUid);
+        const txRef = userRef.collection("transactions").doc(transactionId);
+
+        const result = await db.runTransaction(async (txn) => {
+          const [txSnap, profileSnap] = await Promise.all([
+            txn.get(txRef),
+            txn.get(userRef),
+          ]);
+          if (!txSnap.exists) {
+            throw new Error(`Transaction '${transactionId}' not found.`);
+          }
+
+          const tx = txSnap.data()!;
+          const amount = typeof tx.amount === "number" ? tx.amount : 0;
+          const type = tx.type === "INCOME" ? "INCOME" : "EXPENSE";
+          const paymentMethod = String(tx.paymentMethod ?? "Debit Card");
+          const title = String(tx.title ?? "");
+          const revertDelta = -bankBalanceEffect(paymentMethod, type, amount);
+
+          txn.delete(txRef);
+
+          const currentBalance =
+            typeof profileSnap.data()?.bankBalance === "number"
+              ? (profileSnap.data()!.bankBalance as number)
+              : 0;
+          const updatedBalance = Math.max(0, currentBalance + revertDelta);
+
+          if (profileSnap.exists && revertDelta !== 0) {
+            txn.update(userRef, {
+              bankBalance: updatedBalance,
+              updatedAt: FieldValue.serverTimestamp(),
+            });
+          }
+
+          return { title, amount, type, paymentMethod, updatedBankBalance: updatedBalance };
+        });
+
+        return ok({
+          deleted: true,
+          transactionId,
+          ...result,
+        });
+      } catch (err) {
+        return fail(err instanceof Error ? err.message : "Failed to delete transaction.");
+      }
+    }
+  );
+
+  server.tool(
+    "reset_all_data",
+    "Destructively delete ALL transactions, savings goals, and Koko/Mintpay installments in Firestore for the configured user and reset bankBalance and monthlySalaryBudget to 0. Requires confirm=true.",
+    {
+      confirm: z
+        .boolean()
+        .describe(
+          "Must be true to permanently delete all transactions, goals, and installments and reset balances to 0."
+        ),
+    },
+    async ({ confirm }) => {
+      if (confirm !== true) {
+        return fail(
+          "Reset cancelled: pass confirm=true to delete all transactions, goals, and installments and reset balances to 0."
+        );
+      }
+
+      try {
+        const db = getPocketwiseDb();
+        const { allowedUserUid } = getConfig();
+        const userRef = db.collection("users").doc(allowedUserUid);
+
+        const [deletedTransactions, deletedGoals, deletedInstallments] = await Promise.all([
+          deleteCollectionInBatches(db, userRef.collection("transactions")),
+          deleteCollectionInBatches(db, userRef.collection("goals")),
+          deleteCollectionInBatches(db, userRef.collection("installments")),
+        ]);
+
+        const profileSnap = await userRef.get();
+        if (profileSnap.exists) {
+          await userRef.update({
+            bankBalance: 0,
+            monthlySalaryBudget: 0,
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+        } else {
+          await userRef.set({
+            userId: allowedUserUid,
+            displayName: "Pocketwise User",
+            bankName: "Primary Bank",
+            bankBalance: 0,
+            monthlySalaryBudget: 0,
+            currency: "LKR",
+            createdAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+        }
+
+        return ok({
+          reset: true,
+          currency: "LKR",
+          deletedTransactions,
+          deletedGoals,
+          deletedInstallments,
+          bankBalance: 0,
+          monthlySalaryBudget: 0,
+        });
+      } catch (err) {
+        return fail(err instanceof Error ? err.message : "Failed to reset user data.");
       }
     }
   );
