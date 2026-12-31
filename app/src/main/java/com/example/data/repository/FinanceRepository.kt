@@ -208,11 +208,15 @@ class FinanceRepository(
             cloudId = syncCoordinator?.generateInstallmentCloudId() ?: "inst_${UUID.randomUUID()}"
         )
         dao.insertInstallments(listOf(firstInstallment, secondInstallment, thirdInstallment))
-        syncCoordinator?.pushTransaction(firstTx)
-        syncCoordinator?.pushInstallment(firstInstallment, linkedTxCloudId = firstTxCloudId)
-        syncCoordinator?.pushInstallment(secondInstallment)
-        syncCoordinator?.pushInstallment(thirdInstallment)
-        syncCoordinator?.pushProfile()
+        syncCoordinator?.pushBnplPurchaseWithBalanceAtomic(
+            firstTx = firstTx,
+            installments = listOf(
+                firstInstallment to firstTxCloudId,
+                secondInstallment to null,
+                thirdInstallment to null
+            ),
+            balanceDelta = delta
+        )
         refreshWidget()
     }
 
@@ -248,9 +252,11 @@ class FinanceRepository(
             }
         )
         dao.updateInstallment(updatedInstallment)
-        syncCoordinator?.pushTransaction(tx)
-        syncCoordinator?.pushInstallment(updatedInstallment, linkedTxCloudId = txCloudId)
-        syncCoordinator?.pushProfile()
+        syncCoordinator?.pushMarkInstallmentPaidWithBalanceAtomic(
+            installment = updatedInstallment,
+            tx = tx,
+            balanceDelta = delta
+        )
         refreshWidget()
     }
 
@@ -308,8 +314,7 @@ class FinanceRepository(
             if (delta != 0.0) {
                 prefsRepo.adjustBankBalance(delta)
             }
-            syncCoordinator?.pushTransaction(withCloudId)
-            syncCoordinator?.pushProfile()
+            syncCoordinator?.pushTransactionWithBalanceAtomic(withCloudId, delta)
         } else {
             val previous = dao.getTransactionById(transaction.id)
             val withCloudId = transaction.copy(
@@ -320,8 +325,10 @@ class FinanceRepository(
                 }
             )
             dao.updateTransaction(withCloudId)
+            val netDelta = if (previous != null) {
+                bankBalanceEffect(withCloudId) - bankBalanceEffect(previous)
+            } else 0.0
             if (previous != null) {
-                val netDelta = bankBalanceEffect(withCloudId) - bankBalanceEffect(previous)
                 if (netDelta != 0.0) {
                     prefsRepo.adjustBankBalance(netDelta)
                 }
@@ -332,8 +339,7 @@ class FinanceRepository(
                     }
                 }
             }
-            syncCoordinator?.pushTransaction(withCloudId)
-            syncCoordinator?.pushProfile()
+            syncCoordinator?.pushTransactionWithBalanceAtomic(withCloudId, netDelta)
         }
         refreshWidget()
     }
@@ -344,8 +350,7 @@ class FinanceRepository(
         if (revertDelta != 0.0) {
             prefsRepo.adjustBankBalance(revertDelta)
         }
-        syncCoordinator?.deleteTransaction(transaction.cloudId)
-        syncCoordinator?.pushProfile()
+        syncCoordinator?.deleteTransactionWithBalanceAtomic(transaction.cloudId, revertDelta)
         refreshWidget()
     }
 
@@ -361,8 +366,7 @@ class FinanceRepository(
         if (applyDelta != 0.0) {
             prefsRepo.adjustBankBalance(applyDelta)
         }
-        syncCoordinator?.pushTransaction(restored)
-        syncCoordinator?.pushProfile()
+        syncCoordinator?.pushTransactionWithBalanceAtomic(restored, applyDelta)
         refreshWidget()
     }
 
@@ -427,9 +431,11 @@ class FinanceRepository(
         )
         dao.insertTransaction(tx)
         prefsRepo.adjustBankBalance(-goal.targetAmount)
-        syncCoordinator?.pushGoal(updatedGoal)
-        syncCoordinator?.pushTransaction(tx)
-        syncCoordinator?.pushProfile()
+        syncCoordinator?.pushMarkGoalBoughtWithBalanceAtomic(
+            goal = updatedGoal,
+            tx = tx,
+            balanceDelta = -goal.targetAmount
+        )
         refreshWidget()
     }
 
@@ -554,6 +560,19 @@ class FinanceRepository(
         syncCoordinator?.pushBackupRestore()
         refreshWidget()
     }
+
+    suspend fun clearAllLocalData() {
+        dao.clearTransactions()
+        dao.clearGoals()
+        dao.clearInstallments()
+        dao.clearCapturedTransactions()
+        dao.clearCategories()
+        prefsRepo.resetLocalProfile()
+        refreshWidget()
+    }
+
+    suspend fun deleteAllUserCloudData(): Result<Unit> =
+        syncCoordinator?.deleteAllUserCloudData() ?: Result.success(Unit)
 
     private fun defaultCategories(): List<CategoryEntity> = listOf(
         CategoryEntity(name = "Food", iconKey = "food", colorHex = 0xFF005048L, isDefault = true, budgetBucket = BudgetBucket.NEEDS),

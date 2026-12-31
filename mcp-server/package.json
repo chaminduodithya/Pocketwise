@@ -8,7 +8,8 @@
     "node": ">=20"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "build:scripts": "tsc -p tsconfig.json --noEmit false --outDir dist-scripts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.12.0",

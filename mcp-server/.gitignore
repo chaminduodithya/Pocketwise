@@ -4,3 +4,5 @@ node_modules/
 .env.local
 *.log
 service-account*.json
+dist-scripts/
+backups/

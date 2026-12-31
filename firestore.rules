@@ -39,6 +39,7 @@ service cloud.firestore {
         data.bankBalance is number && data.bankBalance >= 0 && data.bankBalance <= 1000000000 &&
         data.monthlySalaryBudget is number && data.monthlySalaryBudget >= 0 && data.monthlySalaryBudget <= 1000000000 &&
         data.currency is string && data.currency == 'LKR' &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 254)) &&
         isValidServerTimestamp(data.createdAt) &&
         isValidServerTimestamp(data.updatedAt);
     }
@@ -112,7 +113,7 @@ service cloud.firestore {
       allow create: if isOwner(userId) &&
         isValidId(userId) &&
         incoming().keys().hasAll(['userId', 'displayName', 'bankName', 'bankBalance', 'monthlySalaryBudget', 'currency', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly(['userId', 'displayName', 'bankName', 'bankBalance', 'monthlySalaryBudget', 'currency', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'displayName', 'email', 'bankName', 'bankBalance', 'monthlySalaryBudget', 'currency', 'createdAt', 'updatedAt']) &&
         isValidUserProfile(incoming(), userId);
 
       allow update: if isOwner(userId) &&
@@ -120,7 +121,7 @@ service cloud.firestore {
         isValidUserProfile(incoming(), userId) &&
         incoming().userId == existing().userId &&
         incoming().createdAt == existing().createdAt &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'bankName', 'bankBalance', 'monthlySalaryBudget', 'currency', 'updatedAt']);
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'bankName', 'bankBalance', 'monthlySalaryBudget', 'currency', 'updatedAt']);
 
       allow delete: if isOwner(userId) && isValidId(userId);
 
@@ -205,6 +206,32 @@ service cloud.firestore {
 
         allow delete: if isOwner(userId) && isValidId(installmentId);
       }
+
+      // Personal Access Token hashes are strictly server-managed (Firebase Admin SDK only).
+      match /apiTokens/{tokenId} {
+        allow read, write: if false;
+      }
+    }
+
+    // Server-only OAuth 2.1, audit log, and rate-limit collections (Admin SDK only).
+    match /oauthClients/{clientId} {
+      allow read, write: if false;
+    }
+
+    match /oauthCodes/{codeId} {
+      allow read, write: if false;
+    }
+
+    match /oauthRefreshTokens/{tokenId} {
+      allow read, write: if false;
+    }
+
+    match /mcpAuditLogs/{logId} {
+      allow read, write: if false;
+    }
+
+    match /mcpRateLimits/{limitId} {
+      allow read, write: if false;
     }
   }
 }

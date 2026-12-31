@@ -42,6 +42,7 @@ import com.example.ui.components.FinanceStackTopBar
 import com.example.ui.components.FinanceTabTopBar
 import com.example.ui.components.SetBalanceDialog
 import com.example.ui.components.SetSalaryBudgetDialog
+import com.example.ui.screens.AccountScreen
 import com.example.ui.screens.ActivityScreen
 import com.example.ui.screens.AddTransactionScreen
 import com.example.ui.screens.AutoCaptureScreen
@@ -68,6 +69,7 @@ object Routes {
     const val SETTINGS = "settings"
     const val AUTO_CAPTURE = "auto_capture"
     const val MANAGE_CATEGORIES = "manage_categories"
+    const val ACCOUNT = "account"
 }
 
 @Composable
@@ -151,7 +153,7 @@ fun FinanceTrackerApp(
                             subtitle = subtitle,
                             userName = userPrefs.userName,
                             showProfileAvatar = currentRoute == Routes.HOME,
-                            onProfileClick = { showProfileDialog = true }
+                            onProfileClick = { navController.navigate(Routes.ACCOUNT) }
                         )
                     }
                     currentRoute.startsWith(Routes.ADD_TRANSACTION) -> {
@@ -181,6 +183,13 @@ fun FinanceTrackerApp(
                         FinanceStackTopBar(
                             title = "Categories",
                             subtitle = "assign each to needs, wants or savings",
+                            onBackClick = { navController.popBackStack() }
+                        )
+                    }
+                    currentRoute == Routes.ACCOUNT -> {
+                        FinanceStackTopBar(
+                            title = "Account",
+                            subtitle = "profile, sign-in methods & security",
                             onBackClick = { navController.popBackStack() }
                         )
                     }
@@ -462,6 +471,7 @@ fun FinanceTrackerApp(
                                     )
                                 }
                             },
+                            onAccountClick = { navController.navigate(Routes.ACCOUNT) },
                             onSignOutClick = onSignOutClick
                         )
                     }
@@ -523,6 +533,17 @@ fun FinanceTrackerApp(
                                 viewModel.deleteCategory(id)
                                 showToast("Category removed")
                             }
+                        )
+                    }
+
+                    composable(Routes.ACCOUNT) {
+                        AccountScreen(
+                            userPrefs = userPrefs,
+                            onEditProfileClick = { showProfileDialog = true },
+                            onSignOutClick = onSignOutClick,
+                            onDeleteCloudAndLocalData = viewModel::deleteAllUserCloudAndLocalData,
+                            onAccountDeleted = onSignOutClick,
+                            onShowMessage = ::showToast
                         )
                     }
                 }

@@ -310,3 +310,107 @@ test("Goals, Categories, and Installments enforce strict schemas and owner acces
     bobDb.collection("users").doc(ALICE_UID).collection("categories").get()
   );
 });
+
+test("Profile email is optional, userId is immutable and cannot be spoofed, and field bounds are enforced", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const created = pastDate(5000);
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Chamindu",
+      email: "alice@example.com",
+      bankName: "Peoples Bank",
+      bankBalance: 50000,
+      monthlySalaryBudget: 0,
+      currency: "LKR",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Reject mutating userId on profile
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      userId: BOB_UID,
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Reject writing another user's userId into own transaction subtree
+  const aliceTxCol = aliceDb
+    .collection("users")
+    .doc(ALICE_UID)
+    .collection("transactions");
+  await assertFails(
+    aliceTxCol.doc("tx_spoof").set({
+      userId: BOB_UID,
+      title: "Spoof",
+      amount: 100,
+      type: "EXPENSE",
+      categoryName: "Food",
+      paymentMethod: "Cash",
+      occurredAtMillis: Date.now() - 1000,
+      notes: "",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Reject zero/negative amount and unknown type
+  await assertFails(
+    aliceTxCol.doc("tx_zero").set({
+      userId: ALICE_UID,
+      title: "Zero",
+      amount: 0,
+      type: "EXPENSE",
+      categoryName: "Food",
+      paymentMethod: "Cash",
+      occurredAtMillis: Date.now() - 1000,
+      notes: "",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertFails(
+    aliceTxCol.doc("tx_bad_type").set({
+      userId: ALICE_UID,
+      title: "Bad type",
+      amount: 50,
+      type: "TRANSFER",
+      categoryName: "Food",
+      paymentMethod: "Cash",
+      occurredAtMillis: Date.now() - 1000,
+      notes: "",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+});
+
+test("Client access is strictly denied for apiTokens and server-only OAuth/MCP collections", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+  const aliceTokenRef = aliceDb
+    .collection("users")
+    .doc(ALICE_UID)
+    .collection("apiTokens")
+    .doc("tok_1");
+  await assertFails(aliceTokenRef.get());
+  await assertFails(aliceTokenRef.set({ hash: "abc", scopes: ["pocketwise:read"] }));
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("apiTokens").get());
+
+  for (const col of [
+    "oauthClients",
+    "oauthCodes",
+    "oauthRefreshTokens",
+    "mcpAuditLogs",
+    "mcpRateLimits",
+  ]) {
+    await assertFails(aliceDb.collection(col).doc("doc_1").get());
+    await assertFails(aliceDb.collection(col).doc("doc_1").set({ x: 1 }));
+    await assertFails(unauthDb.collection(col).doc("doc_1").get());
+  }
+});
+

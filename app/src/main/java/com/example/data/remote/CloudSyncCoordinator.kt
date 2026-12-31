@@ -31,6 +31,7 @@ class CloudSyncCoordinator(
     private val dao: FinanceDao,
     private val prefsRepo: UserPreferencesRepository,
     private val remote: FirestoreSyncRepository,
+    private val currentUserEmailProvider: () -> String = { "" },
     private val onLocalDataChanged: suspend () -> Unit = {}
 ) {
     private val syncMutex = Mutex()
@@ -320,6 +321,7 @@ class CloudSyncCoordinator(
                 CloudUserProfile(
                     userId = uid,
                     displayName = prefs.userName,
+                    email = currentUserEmailProvider(),
                     bankName = prefs.bankName,
                     bankBalance = prefs.bankBalance,
                     monthlySalaryBudget = prefs.monthlySalaryBudget
@@ -375,12 +377,99 @@ class CloudSyncCoordinator(
             CloudUserProfile(
                 userId = uid,
                 displayName = prefs.userName,
+                email = currentUserEmailProvider(),
                 bankName = prefs.bankName,
                 bankBalance = prefs.bankBalance,
                 monthlySalaryBudget = prefs.monthlySalaryBudget
             )
         )
     }
+
+    suspend fun pushTransactionWithBalanceAtomic(tx: TransactionEntity, balanceDelta: Double) {
+        val uid = remote.currentSignedInUidOrNull() ?: return
+        val prefs = prefsRepo.getPrefsOnce()
+        val cloudId = tx.cloudId.ifBlank { generateTransactionCloudId() }
+        remote.upsertTransactionWithBalanceAtomic(
+            docId = cloudId,
+            tx = tx.toCloud(uid),
+            balanceDelta = balanceDelta,
+            fallbackDisplayName = prefs.userName,
+            fallbackEmail = currentUserEmailProvider(),
+            fallbackBankName = prefs.bankName
+        )
+    }
+
+    suspend fun deleteTransactionWithBalanceAtomic(cloudId: String, balanceDelta: Double) {
+        if (remote.currentSignedInUidOrNull() == null || cloudId.isBlank()) return
+        remote.deleteTransactionWithBalanceAtomic(cloudId, balanceDelta)
+    }
+
+    suspend fun pushBnplPurchaseWithBalanceAtomic(
+        firstTx: TransactionEntity,
+        installments: List<Pair<InstallmentEntity, String?>>,
+        balanceDelta: Double
+    ) {
+        val uid = remote.currentSignedInUidOrNull() ?: return
+        val prefs = prefsRepo.getPrefsOnce()
+        val firstTxCloudId = firstTx.cloudId.ifBlank { generateTransactionCloudId() }
+        remote.saveBnplPurchaseWithBalanceAtomic(
+            firstTxDocId = firstTxCloudId,
+            firstTx = firstTx.toCloud(uid),
+            installments = installments.map { (inst, linkedCloudId) ->
+                val instCloudId = inst.cloudId.ifBlank { generateInstallmentCloudId() }
+                instCloudId to inst.toCloud(uid, linkedCloudId)
+            },
+            balanceDelta = balanceDelta,
+            fallbackDisplayName = prefs.userName,
+            fallbackEmail = currentUserEmailProvider(),
+            fallbackBankName = prefs.bankName
+        )
+    }
+
+    suspend fun pushMarkInstallmentPaidWithBalanceAtomic(
+        installment: InstallmentEntity,
+        tx: TransactionEntity,
+        balanceDelta: Double
+    ) {
+        val uid = remote.currentSignedInUidOrNull() ?: return
+        val prefs = prefsRepo.getPrefsOnce()
+        val txCloudId = tx.cloudId.ifBlank { generateTransactionCloudId() }
+        val instCloudId = installment.cloudId.ifBlank { generateInstallmentCloudId() }
+        remote.markInstallmentPaidWithBalanceAtomic(
+            installmentDocId = instCloudId,
+            updatedInstallment = installment.toCloud(uid, txCloudId),
+            newTxDocId = txCloudId,
+            newTx = tx.toCloud(uid),
+            balanceDelta = balanceDelta,
+            fallbackDisplayName = prefs.userName,
+            fallbackEmail = currentUserEmailProvider(),
+            fallbackBankName = prefs.bankName
+        )
+    }
+
+    suspend fun pushMarkGoalBoughtWithBalanceAtomic(
+        goal: SavingsGoalEntity,
+        tx: TransactionEntity,
+        balanceDelta: Double
+    ) {
+        val uid = remote.currentSignedInUidOrNull() ?: return
+        val prefs = prefsRepo.getPrefsOnce()
+        val goalCloudId = goal.cloudId.ifBlank { generateGoalCloudId() }
+        val txCloudId = tx.cloudId.ifBlank { generateTransactionCloudId() }
+        remote.markGoalBoughtWithBalanceAtomic(
+            goalDocId = goalCloudId,
+            updatedGoal = goal.toCloud(uid),
+            newTxDocId = txCloudId,
+            newTx = tx.toCloud(uid),
+            balanceDelta = balanceDelta,
+            fallbackDisplayName = prefs.userName,
+            fallbackEmail = currentUserEmailProvider(),
+            fallbackBankName = prefs.bankName
+        )
+    }
+
+    suspend fun deleteAllUserCloudData(): Result<Unit> =
+        remote.deleteAllUserDataForAccountDeletion()
 
     suspend fun pushTransaction(tx: TransactionEntity) {
         val uid = remote.currentSignedInUidOrNull() ?: return

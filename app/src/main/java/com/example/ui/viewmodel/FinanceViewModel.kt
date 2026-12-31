@@ -119,6 +119,13 @@ class FinanceViewModel(
         }
     }
 
+    suspend fun deleteAllUserCloudAndLocalData(): Result<Unit> {
+        val cloudResult = repository.deleteAllUserCloudData()
+        if (cloudResult.isFailure) return cloudResult
+        repository.clearAllLocalData()
+        return Result.success(Unit)
+    }
+
     private fun currentMonthKey(): MonthYearKey {
         val cal = Calendar.getInstance()
         return MonthYearKey(cal.get(Calendar.YEAR), cal.get(Calendar.MONTH))

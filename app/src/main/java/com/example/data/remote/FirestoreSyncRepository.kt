@@ -6,6 +6,7 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.snapshots
@@ -315,6 +316,299 @@ class FirestoreSyncRepository(
 
     suspend fun deleteInstallment(docId: String): Result<Unit> =
         deleteSubDoc("installments", docId)
+
+    // --- Atomic Balance-Updating Mutations (prevent app + MCP race conditions) ---
+
+    suspend fun upsertTransactionWithBalanceAtomic(
+        docId: String,
+        tx: CloudTransaction,
+        balanceDelta: Double,
+        fallbackDisplayName: String,
+        fallbackEmail: String,
+        fallbackBankName: String
+    ): Result<Unit> {
+        var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/transactions/$docId"
+        return try {
+            val uid = requireUserId()
+            val safeId = sanitizeValidFirestoreId(docId, "tx")
+            val userRef = userDoc(uid)
+            val txRef = userRef.collection("transactions").document(safeId)
+            path = txRef.path
+
+            db.runTransaction { txn ->
+                val txSnap = txn.get(txRef)
+                val profileSnap = if (balanceDelta != 0.0) txn.get(userRef) else null
+
+                if (txSnap.exists()) {
+                    txn.update(txRef, tx.toUpdateMap())
+                } else {
+                    txn.set(txRef, tx.toCreateMap(uid))
+                }
+
+                if (balanceDelta != 0.0 && profileSnap != null) {
+                    applyBalanceDeltaInTransaction(
+                        txn = txn,
+                        userRef = userRef,
+                        profileSnap = profileSnap,
+                        uid = uid,
+                        balanceDelta = balanceDelta,
+                        fallbackDisplayName = fallbackDisplayName,
+                        fallbackEmail = fallbackEmail,
+                        fallbackBankName = fallbackBankName
+                    )
+                }
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteTransactionWithBalanceAtomic(
+        docId: String,
+        balanceDelta: Double
+    ): Result<Unit> {
+        var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/transactions/$docId"
+        return try {
+            val uid = requireUserId()
+            if (docId.isBlank()) return Result.success(Unit)
+            val safeId = sanitizeValidFirestoreId(docId, "tx")
+            val userRef = userDoc(uid)
+            val txRef = userRef.collection("transactions").document(safeId)
+            path = txRef.path
+
+            db.runTransaction { txn ->
+                val profileSnap = if (balanceDelta != 0.0) txn.get(userRef) else null
+                txn.delete(txRef)
+                if (balanceDelta != 0.0 && profileSnap != null && profileSnap.exists()) {
+                    val current = (profileSnap.get("bankBalance") as? Number)?.toDouble() ?: 0.0
+                    val updated = (current + balanceDelta).coerceIn(0.0, 1_000_000_000.0)
+                    txn.update(
+                        userRef,
+                        mapOf(
+                            "bankBalance" to updated,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveBnplPurchaseWithBalanceAtomic(
+        firstTxDocId: String,
+        firstTx: CloudTransaction,
+        installments: List<Pair<String, CloudInstallment>>,
+        balanceDelta: Double,
+        fallbackDisplayName: String,
+        fallbackEmail: String,
+        fallbackBankName: String
+    ): Result<Unit> {
+        var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/installments"
+        return try {
+            val uid = requireUserId()
+            val userRef = userDoc(uid)
+            val txRef = userRef.collection("transactions").document(sanitizeValidFirestoreId(firstTxDocId, "tx"))
+            path = txRef.path
+
+            db.runTransaction { txn ->
+                val profileSnap = if (balanceDelta != 0.0) txn.get(userRef) else null
+                txn.set(txRef, firstTx.toCreateMap(uid))
+                for ((instId, inst) in installments) {
+                    val instRef = userRef.collection("installments").document(sanitizeValidFirestoreId(instId, "inst"))
+                    txn.set(instRef, inst.toCreateMap(uid))
+                }
+                if (balanceDelta != 0.0 && profileSnap != null) {
+                    applyBalanceDeltaInTransaction(
+                        txn = txn,
+                        userRef = userRef,
+                        profileSnap = profileSnap,
+                        uid = uid,
+                        balanceDelta = balanceDelta,
+                        fallbackDisplayName = fallbackDisplayName,
+                        fallbackEmail = fallbackEmail,
+                        fallbackBankName = fallbackBankName
+                    )
+                }
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markInstallmentPaidWithBalanceAtomic(
+        installmentDocId: String,
+        updatedInstallment: CloudInstallment,
+        newTxDocId: String,
+        newTx: CloudTransaction,
+        balanceDelta: Double,
+        fallbackDisplayName: String,
+        fallbackEmail: String,
+        fallbackBankName: String
+    ): Result<Unit> {
+        var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/installments/$installmentDocId"
+        return try {
+            val uid = requireUserId()
+            val userRef = userDoc(uid)
+            val instRef = userRef.collection("installments").document(sanitizeValidFirestoreId(installmentDocId, "inst"))
+            val txRef = userRef.collection("transactions").document(sanitizeValidFirestoreId(newTxDocId, "tx"))
+            path = instRef.path
+
+            db.runTransaction { txn ->
+                val instSnap = txn.get(instRef)
+                val profileSnap = if (balanceDelta != 0.0) txn.get(userRef) else null
+                txn.set(txRef, newTx.toCreateMap(uid))
+                if (instSnap.exists()) {
+                    txn.update(instRef, updatedInstallment.toUpdateMap())
+                } else {
+                    txn.set(instRef, updatedInstallment.toCreateMap(uid))
+                }
+                if (balanceDelta != 0.0 && profileSnap != null) {
+                    applyBalanceDeltaInTransaction(
+                        txn = txn,
+                        userRef = userRef,
+                        profileSnap = profileSnap,
+                        uid = uid,
+                        balanceDelta = balanceDelta,
+                        fallbackDisplayName = fallbackDisplayName,
+                        fallbackEmail = fallbackEmail,
+                        fallbackBankName = fallbackBankName
+                    )
+                }
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markGoalBoughtWithBalanceAtomic(
+        goalDocId: String,
+        updatedGoal: CloudGoal,
+        newTxDocId: String,
+        newTx: CloudTransaction,
+        balanceDelta: Double,
+        fallbackDisplayName: String,
+        fallbackEmail: String,
+        fallbackBankName: String
+    ): Result<Unit> {
+        var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/goals/$goalDocId"
+        return try {
+            val uid = requireUserId()
+            val userRef = userDoc(uid)
+            val goalRef = userRef.collection("goals").document(sanitizeValidFirestoreId(goalDocId, "goal"))
+            val txRef = userRef.collection("transactions").document(sanitizeValidFirestoreId(newTxDocId, "tx"))
+            path = goalRef.path
+
+            db.runTransaction { txn ->
+                val goalSnap = txn.get(goalRef)
+                val profileSnap = if (balanceDelta != 0.0) txn.get(userRef) else null
+                txn.set(txRef, newTx.toCreateMap(uid))
+                if (goalSnap.exists()) {
+                    txn.update(goalRef, updatedGoal.toUpdateMap())
+                } else {
+                    txn.set(goalRef, updatedGoal.toCreateMap(uid))
+                }
+                if (balanceDelta != 0.0 && profileSnap != null) {
+                    applyBalanceDeltaInTransaction(
+                        txn = txn,
+                        userRef = userRef,
+                        profileSnap = profileSnap,
+                        uid = uid,
+                        balanceDelta = balanceDelta,
+                        fallbackDisplayName = fallbackDisplayName,
+                        fallbackEmail = fallbackEmail,
+                        fallbackBankName = fallbackBankName
+                    )
+                }
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    private fun applyBalanceDeltaInTransaction(
+        txn: com.google.firebase.firestore.Transaction,
+        userRef: com.google.firebase.firestore.DocumentReference,
+        profileSnap: DocumentSnapshot,
+        uid: String,
+        balanceDelta: Double,
+        fallbackDisplayName: String,
+        fallbackEmail: String,
+        fallbackBankName: String
+    ) {
+        if (profileSnap.exists()) {
+            val current = (profileSnap.get("bankBalance") as? Number)?.toDouble() ?: 0.0
+            val updated = (current + balanceDelta).coerceIn(0.0, 1_000_000_000.0)
+            txn.update(
+                userRef,
+                mapOf(
+                    "bankBalance" to updated,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+        } else {
+            val initial = balanceDelta.coerceIn(0.0, 1_000_000_000.0)
+            val newProfile = CloudUserProfile(
+                userId = uid,
+                displayName = fallbackDisplayName,
+                email = fallbackEmail,
+                bankName = fallbackBankName,
+                bankBalance = initial,
+                monthlySalaryBudget = 0.0
+            )
+            txn.set(userRef, newProfile.toCreateMap(uid))
+        }
+    }
+
+    suspend fun deleteAllUserDataForAccountDeletion(): Result<Unit> {
+        var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
+        return try {
+            val uid = requireUserId()
+            val userRef = userDoc(uid)
+            for (sub in listOf("transactions", "goals", "installments", "categories")) {
+                path = "users/$uid/$sub"
+                while (true) {
+                    val snap = userRef.collection(sub).limit(400).get().await()
+                    if (snap.isEmpty) break
+                    val batch = db.batch()
+                    for (doc in snap.documents) {
+                        batch.delete(doc.reference)
+                    }
+                    batch.commit().await()
+                    if (snap.size() < 400) break
+                }
+            }
+            path = userRef.path
+            userRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
 
     private suspend fun deleteSubDoc(collectionName: String, docId: String): Result<Unit> {
         var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/$collectionName/$docId"

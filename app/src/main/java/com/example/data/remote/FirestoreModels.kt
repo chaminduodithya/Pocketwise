@@ -29,6 +29,7 @@ data class CloudUserProfile(
     @DocumentId val id: String = "",
     val userId: String = "",
     val displayName: String = "",
+    val email: String = "",
     val bankName: String = "",
     val bankBalance: Double = 0.0,
     val monthlySalaryBudget: Double = 0.0,
@@ -36,25 +37,29 @@ data class CloudUserProfile(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
-    fun toCreateMap(ownerUid: String): Map<String, Any> = mapOf(
+    @Suppress("UNCHECKED_CAST")
+    fun toCreateMap(ownerUid: String): Map<String, Any> = (mapOf(
         "userId" to ownerUid,
         "displayName" to displayName.trim().ifBlank { "User" }.take(60),
+        "email" to email.trim().take(254).takeIf { it.isNotEmpty() },
         "bankName" to bankName.trim().ifBlank { "Bank" }.take(80),
         "bankBalance" to bankBalance.coerceIn(0.0, MAX_AMOUNT),
         "monthlySalaryBudget" to monthlySalaryBudget.coerceIn(0.0, MAX_AMOUNT),
         "currency" to "LKR",
         "createdAt" to FieldValue.serverTimestamp(),
         "updatedAt" to FieldValue.serverTimestamp()
-    )
+    )).filterValues { it != null } as Map<String, Any>
 
-    fun toUpdateMap(): Map<String, Any> = mapOf(
+    @Suppress("UNCHECKED_CAST")
+    fun toUpdateMap(): Map<String, Any> = (mapOf(
         "displayName" to displayName.trim().ifBlank { "User" }.take(60),
+        "email" to email.trim().take(254).takeIf { it.isNotEmpty() },
         "bankName" to bankName.trim().ifBlank { "Bank" }.take(80),
         "bankBalance" to bankBalance.coerceIn(0.0, MAX_AMOUNT),
         "monthlySalaryBudget" to monthlySalaryBudget.coerceIn(0.0, MAX_AMOUNT),
         "currency" to "LKR",
         "updatedAt" to FieldValue.serverTimestamp()
-    )
+    )).filterValues { it != null } as Map<String, Any>
 }
 
 @Keep

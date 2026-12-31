@@ -28,7 +28,7 @@ import com.example.data.remote.CloudSyncCoordinator
 import com.example.data.remote.FirestoreSyncRepository
 import com.example.data.repository.FinanceRepository
 import com.example.ui.auth.AuthScreen
-import com.example.ui.auth.signOutFromFirebase
+import com.example.ui.auth.clearLocalDataAndSignOut
 import com.example.ui.navigation.FinanceTrackerApp
 import com.example.ui.theme.FinanceTrackerTheme
 import com.example.ui.viewmodel.FinanceViewModel
@@ -37,8 +37,6 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -100,6 +98,7 @@ class MainActivity : ComponentActivity() {
                                     dao = db.financeDao(),
                                     prefsRepo = prefsRepo,
                                     remote = remoteRepo,
+                                    currentUserEmailProvider = { auth.currentUser?.email.orEmpty() },
                                     onLocalDataChanged = { refreshPocketwiseWidgets(app) }
                                 )
                                 val repository = FinanceRepository(
@@ -125,17 +124,19 @@ class MainActivity : ComponentActivity() {
                         openAddExpenseTrigger = openAddExpenseTrigger.intValue,
                         onAddExpenseTriggerHandled = { openAddExpenseTrigger.intValue = 0 },
                         onSignOutClick = {
-                            scope.launch(Dispatchers.IO) {
-                                val dao = AppDatabase.getInstance(app).financeDao()
-                                dao.clearTransactions()
-                                dao.clearGoals()
-                                dao.clearInstallments()
-                                dao.clearCapturedTransactions()
-                                prefsRepo.resetLocalProfile()
-                            }
-                            signOutFromFirebase(
+                            clearLocalDataAndSignOut(
                                 credentialManager = credentialManager,
-                                scope = scope
+                                scope = scope,
+                                clearLocalData = {
+                                    val dao = AppDatabase.getInstance(app).financeDao()
+                                    dao.clearTransactions()
+                                    dao.clearGoals()
+                                    dao.clearInstallments()
+                                    dao.clearCapturedTransactions()
+                                    dao.clearCategories()
+                                    prefsRepo.resetLocalProfile()
+                                    refreshPocketwiseWidgets(app)
+                                }
                             )
                         }
                     )

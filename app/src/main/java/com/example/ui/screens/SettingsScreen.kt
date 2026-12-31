@@ -87,6 +87,7 @@ fun SettingsScreen(
     userEmail: String = "",
     syncState: CloudSyncState = CloudSyncState.Idle,
     onSyncNowClick: () -> Unit = {},
+    onAccountClick: () -> Unit = {},
     onSignOutClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -309,21 +310,21 @@ fun SettingsScreen(
                     is CloudSyncState.Synced -> colors.positive
                     CloudSyncState.Idle -> colors.muted
                 }
-                val accountLabel = userEmail.ifBlank { "Google account" }
+                val accountLabel = userEmail.ifBlank { "Pocketwise account" }
                 val cloudTint = colors.primarySoft to colors.primary
                 val signOutTint = colors.negativeSoft to colors.negative
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PocketSectionLabel(text = "Cloud sync")
+                    PocketSectionLabel(text = "Account & cloud sync")
                     PocketCard(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)) {
                         SettingsRow(
                             icon = Icons.Outlined.CloudSync,
                             iconTint = cloudTint,
                             title = accountLabel,
-                            subtitle = syncStatusText,
+                            subtitle = "$syncStatusText · Manage profile & sign-in",
                             subtitleColor = syncStatusColor,
-                            showChevron = false,
-                            onClick = null
+                            tag = "settings_account_row",
+                            onClick = onAccountClick
                         )
                         PocketInsetDivider(startIndent = 58.dp)
                         SettingsRow(
@@ -333,7 +334,7 @@ fun SettingsScreen(
                             subtitle = if (syncState is CloudSyncState.Syncing) {
                                 "Updating cloud ledger…"
                             } else {
-                                "Push & pull latest changes"
+                                "Refresh latest changes from cloud"
                             },
                             value = if (syncState is CloudSyncState.Syncing) "…" else null,
                             tag = "settings_sync_now_row",
@@ -345,7 +346,7 @@ fun SettingsScreen(
                             iconTint = signOutTint,
                             title = "Sign out",
                             titleColor = colors.negative,
-                            subtitle = "Disconnect this Google account",
+                            subtitle = "Clear cached data on this phone",
                             tag = "settings_sign_out_row",
                             onClick = onSignOutClick
                         )
@@ -449,7 +450,7 @@ fun SettingsScreen(
                                     color = colors.ink
                                 )
                                 Text(
-                                    text = "Synced privately to your Google account.",
+                                    text = "Synced privately to your Pocketwise account.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = colors.muted
                                 )
