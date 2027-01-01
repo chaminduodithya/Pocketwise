@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.CheckCircle
@@ -36,12 +37,10 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import com.example.ui.components.PocketInputField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -114,18 +113,6 @@ fun AuthScreen(
             }
         )
     }
-
-    val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = colors.primary,
-        unfocusedBorderColor = colors.divider,
-        focusedLabelColor = colors.primary,
-        unfocusedLabelColor = colors.muted,
-        cursorColor = colors.primary,
-        focusedTextColor = colors.ink,
-        unfocusedTextColor = colors.ink,
-        focusedContainerColor = colors.surface,
-        unfocusedContainerColor = colors.surface
-    )
 
     Box(
         modifier = modifier
@@ -226,47 +213,41 @@ fun AuthScreen(
                 }
             }
 
-            PocketCard(contentPadding = PaddingValues(18.dp)) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            PocketCard(contentPadding = PaddingValues(20.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     if (mode == AuthMode.SIGN_UP) {
-                        OutlinedTextField(
+                        PocketInputField(
+                            label = "Your name",
                             value = displayName,
                             onValueChange = { displayName = it },
-                            label = { Text("Your name") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            colors = fieldColors,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("auth_name_input")
+                            placeholder = "e.g. Kasun Perera",
+                            inputTestTag = "auth_name_input"
                         )
                     }
 
-                    OutlinedTextField(
+                    PocketInputField(
+                        label = "Email address",
                         value = email,
                         onValueChange = { email = it },
-                        label = { Text("Email address") },
-                        singleLine = true,
+                        placeholder = "you@example.com",
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = fieldColors,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("auth_email_input")
+                        inputTestTag = "auth_email_input"
                     )
 
                     if (mode != AuthMode.FORGOT_PASSWORD) {
-                        OutlinedTextField(
+                        PocketInputField(
+                            label = "Password",
                             value = password,
                             onValueChange = { password = it },
-                            label = { Text("Password") },
-                            singleLine = true,
+                            placeholder = "Enter password",
                             visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                             trailingIcon = {
                                 IconButton(
                                     onClick = { showPassword = !showPassword },
-                                    modifier = Modifier.testTag("auth_toggle_password")
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("auth_toggle_password")
                                 ) {
                                     Icon(
                                         imageVector = if (showPassword) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
@@ -275,27 +256,19 @@ fun AuthScreen(
                                     )
                                 }
                             },
-                            shape = RoundedCornerShape(14.dp),
-                            colors = fieldColors,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("auth_password_input")
+                            inputTestTag = "auth_password_input"
                         )
                     }
 
                     if (mode == AuthMode.SIGN_UP) {
-                        OutlinedTextField(
+                        PocketInputField(
+                            label = "Confirm password",
                             value = confirmPassword,
                             onValueChange = { confirmPassword = it },
-                            label = { Text("Confirm password") },
-                            singleLine = true,
+                            placeholder = "Re-enter password",
                             visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = fieldColors,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("auth_confirm_password_input")
+                            inputTestTag = "auth_confirm_password_input"
                         )
                     }
 
@@ -304,19 +277,22 @@ fun AuthScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.End
                         ) {
-                            Text(
-                                text = "Forgot password?",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = colors.primary,
+                            TextButton(
+                                onClick = {
+                                    mode = AuthMode.FORGOT_PASSWORD
+                                    errorMessage = null
+                                    infoMessage = null
+                                },
                                 modifier = Modifier
-                                    .clickable {
-                                        mode = AuthMode.FORGOT_PASSWORD
-                                        errorMessage = null
-                                        infoMessage = null
-                                    }
-                                    .padding(vertical = 4.dp, horizontal = 4.dp)
+                                    .heightIn(min = 48.dp)
                                     .testTag("auth_forgot_password_link")
-                            )
+                            ) {
+                                Text(
+                                    text = "Forgot password?",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = colors.primary
+                                )
+                            }
                         }
                     }
 
@@ -462,6 +438,7 @@ fun AuthScreen(
                             },
                             modifier = Modifier
                                 .align(Alignment.CenterHorizontally)
+                                .heightIn(min = 48.dp)
                                 .testTag("auth_back_to_login_button")
                         ) {
                             Text(text = "Back to sign in", color = colors.primary)
@@ -485,7 +462,7 @@ fun AuthScreen(
                     HorizontalDivider(modifier = Modifier.weight(1f), color = colors.divider)
                 }
 
-                OutlinedButton(
+                Button(
                     onClick = {
                         errorMessage = null
                         infoMessage = null
@@ -510,10 +487,12 @@ fun AuthScreen(
                     },
                     enabled = !isLoading && !isCheckingSession,
                     shape = CircleShape,
-                    colors = ButtonDefaults.outlinedButtonColors(
+                    colors = ButtonDefaults.buttonColors(
                         containerColor = colors.surface,
                         contentColor = colors.ink
                     ),
+                    border = BorderStroke(1.dp, colors.divider),
+                    elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(52.dp)

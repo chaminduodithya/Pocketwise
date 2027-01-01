@@ -1,7 +1,9 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,7 +23,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.DeleteForever
@@ -33,17 +34,16 @@ import androidx.compose.material.icons.outlined.MarkEmailRead
 import androidx.compose.material.icons.outlined.MarkEmailUnread
 import androidx.compose.material.icons.outlined.Password
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,6 +61,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.credentials.CredentialManager
 import com.example.data.preferences.UserPrefs
 import com.example.ui.auth.AuthValidation
@@ -73,15 +74,21 @@ import com.example.ui.auth.reauthenticateWithGoogle
 import com.example.ui.auth.reauthenticateWithPassword
 import com.example.ui.auth.reloadCurrentFirebaseUser
 import com.example.ui.auth.sendEmailVerificationToCurrentUser
+import com.example.ui.components.PocketInputField
 import com.example.ui.theme.PocketCard
 import com.example.ui.theme.PocketInsetDivider
+import com.example.ui.theme.PocketMotion
 import com.example.ui.theme.PocketSectionLabel
 import com.example.ui.theme.PocketTheme
+import com.example.ui.theme.pocketEntrance
+import com.example.ui.theme.pocketPressScale
+import com.example.ui.theme.rememberReducedMotion
 import com.google.firebase.Firebase
 import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 @Composable
 fun AccountScreen(
@@ -94,6 +101,10 @@ fun AccountScreen(
     modifier: Modifier = Modifier
 ) {
     val colors = PocketTheme.colors
+    val reducedMotion = rememberReducedMotion()
+    var entered by remember { mutableStateOf(reducedMotion) }
+    LaunchedEffect(Unit) { entered = true }
+
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
     val scope = rememberCoroutineScope()
@@ -113,6 +124,8 @@ fun AccountScreen(
     var deleteConfirmText by remember { mutableStateOf("") }
     var deletePassword by remember { mutableStateOf("") }
     var deleteError by remember { mutableStateOf<String?>(null) }
+
+    var showConnectedAppsDialog by remember { mutableStateOf(false) }
 
     val user = currentUser
     val email = user?.email.orEmpty()
@@ -135,13 +148,24 @@ fun AccountScreen(
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
             // Profile Summary
-            item {
-                PocketCard(contentPadding = PaddingValues(18.dp)) {
+            item(key = "account_profile") {
+                PocketCard(
+                    contentPadding = PaddingValues(18.dp),
+                    modifier = Modifier.pocketEntrance(entered, delayMillis = 0)
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
+                        val initials = remember(displayName) {
+                            val parts = displayName.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+                            when {
+                                parts.size >= 2 -> "${parts[0].first()}${parts[1].first()}".uppercase(Locale.US)
+                                parts.size == 1 -> parts[0].take(2).uppercase(Locale.US)
+                                else -> "PW"
+                            }
+                        }
                         Box(
                             modifier = Modifier
                                 .size(52.dp)
@@ -149,11 +173,11 @@ fun AccountScreen(
                                 .background(colors.primarySoft),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.AccountCircle,
-                                contentDescription = null,
-                                tint = colors.primary,
-                                modifier = Modifier.size(30.dp)
+                            Text(
+                                text = initials,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.primary,
+                                maxLines = 1
                             )
                         }
                         Column(modifier = Modifier.weight(1f)) {
@@ -179,12 +203,15 @@ fun AccountScreen(
                                 )
                             }
                         }
+                        val editInteraction = remember { MutableInteractionSource() }
                         Surface(
                             onClick = onEditProfileClick,
+                            interactionSource = editInteraction,
                             shape = CircleShape,
                             color = colors.surfaceMuted,
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
+                                .pocketPressScale(editInteraction)
                                 .testTag("account_edit_profile_button")
                         ) {
                             Row(
@@ -210,8 +237,11 @@ fun AccountScreen(
             }
 
             // Email Verification
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item(key = "account_verification") {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.pocketEntrance(entered, delayMillis = 50)
+                ) {
                     PocketSectionLabel(text = "Email verification")
                     PocketCard(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)) {
                         AccountRow(
@@ -281,8 +311,11 @@ fun AccountScreen(
             }
 
             // Linked Sign-In Methods (prevents duplicate accounts for the same email)
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item(key = "account_signin_methods") {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.pocketEntrance(entered, delayMillis = 100)
+                ) {
                     PocketSectionLabel(text = "Sign-in methods")
                     PocketCard(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)) {
                         AccountRow(
@@ -332,26 +365,38 @@ fun AccountScreen(
                 }
             }
 
-            // Connected AI Assistants (Phase 4 placeholder note — no dead-end action)
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Connected AI Assistants (OAuth 2.1 + Personal Access Tokens)
+            item(key = "account_connected_apps") {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.pocketEntrance(entered, delayMillis = 150)
+                ) {
                     PocketSectionLabel(text = "Connected apps & AI")
                     PocketCard(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)) {
                         AccountRow(
                             icon = Icons.Outlined.Key,
-                            tint = colors.surfaceMuted to colors.muted,
+                            tint = colors.primarySoft to colors.primary,
                             title = "OAuth connectors & API tokens",
-                            subtitle = "Per-user AI assistant access and token revocation are being upgraded in Phase 4.",
-                            showChevron = false,
-                            onClick = null
+                            subtitle = if (userPrefs.mcpServerUrl.isBlank()) {
+                                "Connect your MCP server URL to manage AI clients and personal tokens."
+                            } else {
+                                "View connected AI assistants, create tokens, or revoke access immediately."
+                            },
+                            tag = "account_connected_apps_row",
+                            onClick = if (isBusy) null else {
+                                { showConnectedAppsDialog = true }
+                            }
                         )
                     }
                 }
             }
 
             // Session & Danger Zone
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item(key = "account_session") {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.pocketEntrance(entered, delayMillis = 200)
+                ) {
                     PocketSectionLabel(text = "Session")
                     PocketCard(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)) {
                         AccountRow(
@@ -387,116 +432,160 @@ fun AccountScreen(
     }
 
     if (showLinkPasswordDialog) {
-        AlertDialog(
-            onDismissRequest = { if (!isBusy) showLinkPasswordDialog = false },
-            containerColor = colors.surface,
-            title = { Text("Add password sign-in", color = colors.ink) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Link a password to $email so you can sign in with either Google or email/password using the same account.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.muted
-                    )
-                    OutlinedTextField(
-                        value = newLinkPassword,
-                        onValueChange = { newLinkPassword = it },
-                        label = { Text("New password (min 8 chars)") },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = confirmLinkPassword,
-                        onValueChange = { confirmLinkPassword = it },
-                        label = { Text("Confirm password") },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    if (linkPasswordError != null) {
+        Dialog(onDismissRequest = { if (!isBusy) showLinkPasswordDialog = false }) {
+            Surface(
+                shape = RoundedCornerShape(26.dp),
+                color = colors.surface,
+                shadowElevation = 0.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(22.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            text = linkPasswordError!!,
+                            text = "Add password sign-in",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = colors.ink
+                        )
+                        Text(
+                            text = "Link a password to $email so you can sign in with either Google or email/password using the same account.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = colors.negative
+                            color = colors.muted
                         )
                     }
-                }
-            },
-            confirmButton = {
-                Button(
-                    enabled = !isBusy,
-                    colors = ButtonDefaults.buttonColors(containerColor = colors.primary, contentColor = colors.onPrimary),
-                    onClick = {
-                        val err = AuthValidation.passwordValidationError(newLinkPassword)
-                        if (err != null) {
-                            linkPasswordError = err
-                            return@Button
+                    PocketInputField(
+                        label = "New password (min 8 chars)",
+                        value = newLinkPassword,
+                        onValueChange = {
+                            newLinkPassword = it
+                            linkPasswordError = null
+                        },
+                        placeholder = "Enter password",
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
+                    )
+                    PocketInputField(
+                        label = "Confirm password",
+                        value = confirmLinkPassword,
+                        onValueChange = {
+                            confirmLinkPassword = it
+                            linkPasswordError = null
+                        },
+                        placeholder = "Re-enter password",
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        errorText = linkPasswordError
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Button(
+                            enabled = !isBusy,
+                            shape = CircleShape,
+                            elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = colors.primary,
+                                contentColor = colors.onPrimary
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp),
+                            onClick = {
+                                val err = AuthValidation.passwordValidationError(newLinkPassword)
+                                if (err != null) {
+                                    linkPasswordError = err
+                                    return@Button
+                                }
+                                if (newLinkPassword != confirmLinkPassword) {
+                                    linkPasswordError = "Passwords do not match."
+                                    return@Button
+                                }
+                                linkPasswordError = null
+                                isBusy = true
+                                scope.launch {
+                                    val res = linkEmailPasswordToCurrentUser(newLinkPassword)
+                                    isBusy = false
+                                    res.fold(
+                                        onSuccess = { updated ->
+                                            currentUser = updated
+                                            showLinkPasswordDialog = false
+                                            onShowMessage("Password sign-in linked!")
+                                        },
+                                        onFailure = { linkPasswordError = it.message }
+                                    )
+                                }
+                            }
+                        ) {
+                            if (isBusy) {
+                                CircularProgressIndicator(
+                                    color = colors.onPrimary,
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Text("Link password", style = MaterialTheme.typography.labelLarge)
+                            }
                         }
-                        if (newLinkPassword != confirmLinkPassword) {
-                            linkPasswordError = "Passwords do not match."
-                            return@Button
-                        }
-                        linkPasswordError = null
-                        isBusy = true
-                        scope.launch {
-                            val res = linkEmailPasswordToCurrentUser(newLinkPassword)
-                            isBusy = false
-                            res.fold(
-                                onSuccess = { updated ->
-                                    currentUser = updated
-                                    showLinkPasswordDialog = false
-                                    onShowMessage("Password sign-in linked!")
-                                },
-                                onFailure = { linkPasswordError = it.message }
-                            )
+                        TextButton(
+                            enabled = !isBusy,
+                            onClick = { showLinkPasswordDialog = false },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                        ) {
+                            Text("Cancel", color = colors.muted, style = MaterialTheme.typography.labelLarge)
                         }
                     }
-                ) {
-                    if (isBusy) CircularProgressIndicator(color = colors.onPrimary, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    else Text("Link password")
-                }
-            },
-            dismissButton = {
-                TextButton(enabled = !isBusy, onClick = { showLinkPasswordDialog = false }) {
-                    Text("Cancel", color = colors.muted)
                 }
             }
-        )
+        }
     }
 
     if (showDeleteDialog) {
-        AlertDialog(
-            onDismissRequest = { if (!isBusy) showDeleteDialog = false },
-            containerColor = colors.surface,
-            title = { Text("Delete account permanently?", color = colors.negative) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "This permanently deletes your Pocketwise profile, transactions, goals, installments, categories, and Firebase login. Type DELETE to confirm.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.muted
-                    )
-                    OutlinedTextField(
+        Dialog(onDismissRequest = { if (!isBusy) showDeleteDialog = false }) {
+            Surface(
+                shape = RoundedCornerShape(26.dp),
+                color = colors.surface,
+                shadowElevation = 0.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(22.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "Delete account permanently?",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = colors.negative
+                        )
+                        Text(
+                            text = "This permanently deletes your Pocketwise profile, transactions, goals, installments, categories, and Firebase login. Type DELETE to confirm.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.muted
+                        )
+                    }
+                    PocketInputField(
+                        label = "Type DELETE",
                         value = deleteConfirmText,
-                        onValueChange = { deleteConfirmText = it },
-                        label = { Text("Type DELETE") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("delete_account_confirm_input")
+                        onValueChange = {
+                            deleteConfirmText = it
+                            deleteError = null
+                        },
+                        placeholder = "DELETE",
+                        inputTestTag = "delete_account_confirm_input"
                     )
                     if (hasPassword && !hasGoogle) {
-                        OutlinedTextField(
+                        PocketInputField(
+                            label = "Current password",
                             value = deletePassword,
-                            onValueChange = { deletePassword = it },
-                            label = { Text("Current password") },
-                            singleLine = true,
+                            onValueChange = {
+                                deletePassword = it
+                                deleteError = null
+                            },
+                            placeholder = "Enter password",
                             visualTransformation = PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                            modifier = Modifier.fillMaxWidth()
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
                         )
                     }
                     if (deleteError != null) {
@@ -506,54 +595,81 @@ fun AccountScreen(
                             color = colors.negative
                         )
                     }
-                }
-            },
-            confirmButton = {
-                Button(
-                    enabled = !isBusy && deleteConfirmText.trim() == "DELETE",
-                    colors = ButtonDefaults.buttonColors(containerColor = colors.negative, contentColor = colors.onNegative),
-                    modifier = Modifier.testTag("delete_account_confirm_button"),
-                    onClick = {
-                        deleteError = null
-                        isBusy = true
-                        scope.launch {
-                            val reauthResult = if (hasPassword && !hasGoogle) {
-                                reauthenticateWithPassword(deletePassword)
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Button(
+                            enabled = !isBusy && deleteConfirmText.trim() == "DELETE",
+                            shape = CircleShape,
+                            elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = colors.negative,
+                                contentColor = colors.onNegative
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .testTag("delete_account_confirm_button"),
+                            onClick = {
+                                deleteError = null
+                                isBusy = true
+                                scope.launch {
+                                    val reauthResult = if (hasPassword && !hasGoogle) {
+                                        reauthenticateWithPassword(deletePassword)
+                                    } else {
+                                        reauthenticateWithGoogle(activity ?: context, credentialManager)
+                                    }
+                                    if (reauthResult.isFailure) {
+                                        isBusy = false
+                                        deleteError = reauthResult.exceptionOrNull()?.message ?: "Re-authentication failed."
+                                        return@launch
+                                    }
+                                    val cloudRes = onDeleteCloudAndLocalData()
+                                    if (cloudRes.isFailure) {
+                                        isBusy = false
+                                        deleteError = cloudRes.exceptionOrNull()?.message ?: "Could not delete cloud data."
+                                        return@launch
+                                    }
+                                    val authRes = deleteCurrentFirebaseUser()
+                                    isBusy = false
+                                    authRes.fold(
+                                        onSuccess = {
+                                            showDeleteDialog = false
+                                            onAccountDeleted()
+                                        },
+                                        onFailure = { deleteError = it.message }
+                                    )
+                                }
+                            }
+                        ) {
+                            if (isBusy) {
+                                CircularProgressIndicator(
+                                    color = colors.onNegative,
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp
+                                )
                             } else {
-                                reauthenticateWithGoogle(activity ?: context, credentialManager)
+                                Text("Delete account", style = MaterialTheme.typography.labelLarge)
                             }
-                            if (reauthResult.isFailure) {
-                                isBusy = false
-                                deleteError = reauthResult.exceptionOrNull()?.message ?: "Re-authentication failed."
-                                return@launch
-                            }
-                            val cloudRes = onDeleteCloudAndLocalData()
-                            if (cloudRes.isFailure) {
-                                isBusy = false
-                                deleteError = cloudRes.exceptionOrNull()?.message ?: "Could not delete cloud data."
-                                return@launch
-                            }
-                            val authRes = deleteCurrentFirebaseUser()
-                            isBusy = false
-                            authRes.fold(
-                                onSuccess = {
-                                    showDeleteDialog = false
-                                    onAccountDeleted()
-                                },
-                                onFailure = { deleteError = it.message }
-                            )
+                        }
+                        TextButton(
+                            enabled = !isBusy,
+                            onClick = { showDeleteDialog = false },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                        ) {
+                            Text("Cancel", color = colors.muted, style = MaterialTheme.typography.labelLarge)
                         }
                     }
-                ) {
-                    if (isBusy) CircularProgressIndicator(color = colors.onNegative, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    else Text("Delete")
-                }
-            },
-            dismissButton = {
-                TextButton(enabled = !isBusy, onClick = { showDeleteDialog = false }) {
-                    Text("Cancel", color = colors.muted)
                 }
             }
+        }
+    }
+
+    if (showConnectedAppsDialog) {
+        ConnectedAppsDialog(
+            initialServerUrl = userPrefs.mcpServerUrl,
+            onDismiss = { showConnectedAppsDialog = false },
+            onShowMessage = onShowMessage
         )
     }
 }
@@ -571,19 +687,32 @@ private fun AccountRow(
     onClick: (() -> Unit)?
 ) {
     val colors = PocketTheme.colors
+    val interaction = remember { MutableInteractionSource() }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 60.dp)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .heightIn(min = 64.dp)
+            .then(
+                if (onClick != null) {
+                    Modifier
+                        .pocketPressScale(interaction, pressedScale = PocketMotion.CardPressScale)
+                        .clickable(
+                            interactionSource = interaction,
+                            indication = LocalIndication.current,
+                            onClick = onClick
+                        )
+                } else {
+                    Modifier
+                }
+            )
             .then(if (tag != null) Modifier.testTag(tag) else Modifier)
             .padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .size(42.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .size(44.dp)
+                .clip(RoundedCornerShape(14.dp))
                 .background(tint.first),
             contentAlignment = Alignment.Center
         ) {
@@ -591,7 +720,7 @@ private fun AccountRow(
                 imageVector = icon,
                 contentDescription = null,
                 tint = tint.second,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(22.dp)
             )
         }
         Spacer(modifier = Modifier.width(14.dp))

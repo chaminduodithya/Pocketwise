@@ -2,7 +2,9 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,7 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -40,6 +42,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,9 +67,14 @@ import com.example.ui.components.PocketInputField
 import com.example.ui.theme.BudgetProgress
 import com.example.ui.theme.PocketCard
 import com.example.ui.theme.PocketInsetDivider
+import com.example.ui.theme.PocketMotion
 import com.example.ui.theme.PocketSectionLabel
 import com.example.ui.theme.PocketTheme
 import com.example.ui.theme.PrimaryPillButton
+import com.example.ui.theme.pocketEntrance
+import com.example.ui.theme.pocketPressScale
+import com.example.ui.theme.rememberAnimatedDouble
+import com.example.ui.theme.rememberReducedMotion
 import com.example.util.ImageStorageHelper
 import com.example.util.LkrFormatter
 
@@ -82,11 +90,19 @@ fun GoalsScreen(
     modifier: Modifier = Modifier
 ) {
     val colors = PocketTheme.colors
+    val reducedMotion = rememberReducedMotion()
+    var entered by remember { mutableStateOf(reducedMotion) }
+    LaunchedEffect(Unit) { entered = true }
+
     val context = LocalContext.current
     val activeGoals = remember(goals) { goals.filter { !it.isPurchased } }
     val purchasedGoals = remember(goals) { goals.filter { it.isPurchased } }
 
     val totalWishlistValue = remember(activeGoals) { activeGoals.sumOf { it.targetAmount } }
+    val animatedWishlistValue = rememberAnimatedDouble(
+        targetValue = totalWishlistValue,
+        startFromZero = false
+    )
     val readyCount = remember(activeGoals, bankBalance) {
         activeGoals.count { (bankBalance + it.allocatedAmount) >= it.targetAmount }
     }
@@ -109,8 +125,8 @@ fun GoalsScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // Flat Wishlist Summary Card
-            item {
-                PocketCard {
+            item(key = "goals_summary_card") {
+                PocketCard(modifier = Modifier.pocketEntrance(entered, delayMillis = 0)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -139,7 +155,7 @@ fun GoalsScreen(
                     Spacer(modifier = Modifier.height(6.dp))
 
                     Text(
-                        text = LkrFormatter.format(totalWishlistValue),
+                        text = LkrFormatter.format(animatedWishlistValue),
                         style = MaterialTheme.typography.displaySmall,
                         color = colors.ink,
                         maxLines = 1,
@@ -161,9 +177,10 @@ fun GoalsScreen(
             }
 
             if (activeGoals.isEmpty()) {
-                item {
+                item(key = "goals_empty_state") {
                     PocketCard(
-                        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 32.dp)
+                        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 32.dp),
+                        modifier = Modifier.pocketEntrance(entered, delayMillis = 60)
                     ) {
                         Column(
                             modifier = Modifier.fillMaxWidth(),
@@ -186,7 +203,7 @@ fun GoalsScreen(
                     }
                 }
             } else {
-                items(activeGoals, key = { it.id }) { goal ->
+                itemsIndexed(activeGoals, key = { _, g -> g.id }) { idx, goal ->
                     GoalWishlistCard(
                         goal = goal,
                         bankBalance = bankBalance,
@@ -210,14 +227,32 @@ fun GoalsScreen(
                             }
                         },
                         onBoughtClick = { goalToBuy = goal },
-                        onAllocateClick = { goalToAllocate = goal }
+                        onAllocateClick = { goalToAllocate = goal },
+                        modifier = Modifier
+                            .then(
+                                if (reducedMotion) Modifier else Modifier.animateItem(
+                                    fadeInSpec = tween(260, easing = PocketMotion.EaseOut),
+                                    fadeOutSpec = tween(180),
+                                    placementSpec = tween(260, easing = PocketMotion.EaseOut)
+                                )
+                            )
+                            .pocketEntrance(
+                                visible = entered,
+                                delayMillis = 60 + (idx.coerceAtMost(5) * PocketMotion.StaggerMs)
+                            )
                     )
                 }
             }
 
             if (purchasedGoals.isNotEmpty()) {
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                item(key = "goals_purchased_section") {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.pocketEntrance(
+                            visible = entered,
+                            delayMillis = 120 + (activeGoals.size.coerceAtMost(4) * PocketMotion.StaggerMs)
+                        )
+                    ) {
                         PocketSectionLabel(text = "Purchased · ${purchasedGoals.size}")
                         PocketCard(
                             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp)
@@ -226,7 +261,7 @@ fun GoalsScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .heightIn(min = 60.dp)
+                                        .heightIn(min = 64.dp)
                                         .padding(vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
@@ -297,7 +332,7 @@ fun GoalsScreen(
             Surface(
                 shape = RoundedCornerShape(26.dp),
                 color = colors.surface,
-                shadowElevation = 8.dp,
+                shadowElevation = 0.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -342,7 +377,7 @@ fun GoalsScreen(
             Surface(
                 shape = RoundedCornerShape(26.dp),
                 color = colors.surface,
-                shadowElevation = 8.dp,
+                shadowElevation = 0.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -399,7 +434,8 @@ private fun GoalWishlistCard(
     onDelete: () -> Unit,
     onOpenLink: () -> Unit,
     onBoughtClick: () -> Unit,
-    onAllocateClick: () -> Unit
+    onAllocateClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val colors = PocketTheme.colors
     val context = LocalContext.current
@@ -414,7 +450,7 @@ private fun GoalWishlistCard(
         shape = RoundedCornerShape(26.dp),
         colors = CardDefaults.cardColors(containerColor = colors.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .testTag("goal_card_${goal.id}")
     ) {
@@ -443,10 +479,10 @@ private fun GoalWishlistCard(
                     GoalImagePlaceholder(goalName = goal.name)
                 }
 
-                // Status pill top-left
+                // Solid status pill top-left (no glass/translucency)
                 Surface(
                     shape = CircleShape,
-                    color = if (isReady) colors.positiveSoft else colors.surface.copy(alpha = 0.94f),
+                    color = if (isReady) colors.positiveSoft else colors.surface,
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(14.dp)
@@ -473,7 +509,7 @@ private fun GoalWishlistCard(
                     ) {
                         Surface(
                             shape = CircleShape,
-                            color = colors.surface.copy(alpha = 0.94f),
+                            color = colors.surface,
                             modifier = Modifier.size(36.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -495,7 +531,7 @@ private fun GoalWishlistCard(
                     ) {
                         Surface(
                             shape = CircleShape,
-                            color = colors.surface.copy(alpha = 0.94f),
+                            color = colors.surface,
                             modifier = Modifier.size(36.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -557,16 +593,21 @@ private fun GoalWishlistCard(
                             text = if (isReady) {
                                 "You can afford this now"
                             } else {
-                                "${LkrFormatter.formatCompactK(remaining)} left of ${LkrFormatter.formatCompactK(goal.targetAmount)}"
+                                "${LkrFormatter.format(remaining)} left of ${LkrFormatter.format(goal.targetAmount)}"
                             },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (isReady) colors.positive else colors.muted
+                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                            color = if (isReady) colors.positive else colors.muted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
                         if (goal.allocatedAmount > 0.0) {
+                            Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "${LkrFormatter.formatCompactK(goal.allocatedAmount)} reserved",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.muted
+                                text = "${LkrFormatter.format(goal.allocatedAmount)} reserved",
+                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                color = colors.muted,
+                                maxLines = 1
                             )
                         }
                     }
@@ -576,8 +617,10 @@ private fun GoalWishlistCard(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    val linkInteraction = remember { MutableInteractionSource() }
                     Button(
                         onClick = onOpenLink,
+                        interactionSource = linkInteraction,
                         shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = colors.surfaceMuted,
@@ -587,6 +630,7 @@ private fun GoalWishlistCard(
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
+                            .pocketPressScale(linkInteraction)
                     ) {
                         Text("Open link", style = MaterialTheme.typography.labelLarge)
                         Spacer(modifier = Modifier.width(6.dp))
@@ -598,8 +642,10 @@ private fun GoalWishlistCard(
                     }
 
                     if (isReady) {
+                        val buyInteraction = remember { MutableInteractionSource() }
                         Button(
                             onClick = onBoughtClick,
+                            interactionSource = buyInteraction,
                             shape = CircleShape,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = colors.primary,
@@ -609,13 +655,16 @@ private fun GoalWishlistCard(
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
+                                .pocketPressScale(buyInteraction)
                                 .testTag("goal_bought_${goal.id}")
                         ) {
                             Text("Mark bought", style = MaterialTheme.typography.labelLarge)
                         }
                     } else {
+                        val allocInteraction = remember { MutableInteractionSource() }
                         Button(
                             onClick = onAllocateClick,
+                            interactionSource = allocInteraction,
                             shape = CircleShape,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = colors.primary,
@@ -625,6 +674,7 @@ private fun GoalWishlistCard(
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
+                                .pocketPressScale(allocInteraction)
                                 .testTag("goal_allocate_${goal.id}")
                         ) {
                             Text("Reserve", style = MaterialTheme.typography.labelLarge)
@@ -691,7 +741,7 @@ private fun AllocateGoalDialog(
         Surface(
             shape = RoundedCornerShape(26.dp),
             color = colors.surface,
-            shadowElevation = 8.dp,
+            shadowElevation = 0.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
@@ -722,11 +772,15 @@ private fun AllocateGoalDialog(
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(5000, 10000, 25000).forEach { preset ->
+                        val presetInteraction = remember { MutableInteractionSource() }
                         Surface(
                             onClick = { amountText = preset.toString() },
+                            interactionSource = presetInteraction,
                             shape = CircleShape,
                             color = colors.surfaceMuted,
-                            modifier = Modifier.heightIn(min = 48.dp)
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .pocketPressScale(presetInteraction)
                         ) {
                             Box(
                                 contentAlignment = Alignment.Center,

@@ -9,11 +9,13 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "build:scripts": "tsc -p tsconfig.json --noEmit false --outDir dist-scripts"
+    "build:scripts": "tsc -p tsconfig.json --noEmit false --outDir dist-scripts",
+    "test": "node --test dist-scripts/tests/*.test.js"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.12.0",
     "firebase-admin": "^13.2.0",
+    "jose": "^5.9.6",
     "zod": "^3.24.2"
   },
   "devDependencies": {

@@ -1,8 +1,12 @@
 package com.example.ui.components
 
-import androidx.compose.foundation.Image
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,6 +34,7 @@ import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.PieChart
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Settings
@@ -50,20 +55,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import com.example.R
+import com.example.ui.theme.pocketPressScale
+import com.example.ui.theme.rememberReducedMotion
 import com.example.ui.theme.PocketTheme
 import com.example.ui.theme.PrimaryPillButton
 import java.util.Locale
@@ -89,6 +95,15 @@ fun ProfileAvatar(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = PocketTheme.colors
+    val initials = remember(userName) {
+        val parts = userName.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+        when {
+            parts.size >= 2 -> "${parts[0].first()}${parts[1].first()}".uppercase(Locale.US)
+            parts.size == 1 -> parts[0].take(2).uppercase(Locale.US)
+            else -> "PW"
+        }
+    }
     Box(
         modifier = modifier
             .minimumInteractiveComponentSize()
@@ -98,15 +113,20 @@ fun ProfileAvatar(
             .testTag("profile_avatar_button"),
         contentAlignment = Alignment.Center
     ) {
-        Image(
-            painter = painterResource(id = R.drawable.img_profile_avatar_minimal_1795417639564),
-            contentDescription = "${userName.ifBlank { "Your" }} profile avatar",
-            contentScale = ContentScale.Crop,
+        Box(
             modifier = Modifier
-                .size(38.dp)
+                .size(40.dp)
                 .clip(CircleShape)
-                .scale(1.22f)
-        )
+                .background(colors.primarySoft),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = initials,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.primary,
+                maxLines = 1
+            )
+        }
     }
 }
 
@@ -120,11 +140,16 @@ fun FinanceTabTopBar(
     subtitle: String,
     userName: String,
     showProfileAvatar: Boolean = false,
+    showNotificationBell: Boolean = false,
+    hasPendingAlerts: Boolean = false,
+    useLightAiryStyle: Boolean = false,
+    containerColor: Color = PocketTheme.colors.bg,
+    onNotificationClick: () -> Unit = {},
     onProfileClick: () -> Unit = {}
 ) {
     val colors = PocketTheme.colors
     Surface(
-        color = colors.bg,
+        color = containerColor,
         shadowElevation = 0.dp
     ) {
         Row(
@@ -141,22 +166,65 @@ fun FinanceTabTopBar(
             ) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.headlineMedium,
+                    style = if (useLightAiryStyle) {
+                        MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.SemiBold)
+                    } else {
+                        MaterialTheme.typography.headlineMedium
+                    },
                     color = colors.ink,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Normal),
                     color = colors.muted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
 
+            if (showNotificationBell) {
+                Spacer(modifier = Modifier.width(4.dp))
+                Box(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onNotificationClick)
+                        .testTag("home_notifications_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = if (useLightAiryStyle) Color.White.copy(alpha = 0.68f) else colors.surfaceMuted,
+                        border = if (useLightAiryStyle) BorderStroke(1.dp, Color.White.copy(alpha = 0.85f)) else null,
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Outlined.Notifications,
+                                contentDescription = "Bank alerts",
+                                tint = colors.ink,
+                                modifier = Modifier.size(19.dp)
+                            )
+                            if (hasPendingAlerts) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(top = 7.dp, end = 8.dp)
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.primary)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             if (showProfileAvatar) {
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(2.dp))
                 ProfileAvatar(userName = userName, onClick = onProfileClick)
             }
         }
@@ -226,31 +294,54 @@ fun FinanceStackTopBar(
 @Composable
 fun FinanceBottomBar(
     currentRoute: String,
+    containerColor: Color = PocketTheme.colors.surface,
+    dividerColor: Color = PocketTheme.colors.divider,
     onNavigate: (String) -> Unit
 ) {
     val colors = PocketTheme.colors
     Surface(
-        color = colors.surface,
-        shadowElevation = 8.dp
+        color = containerColor,
+        shadowElevation = 0.dp
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .height(68.dp)
-                .padding(horizontal = 4.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        Column {
+            androidx.compose.material3.HorizontalDivider(
+                thickness = 1.dp,
+                color = dividerColor
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .height(68.dp)
+                    .padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
             bottomNavItems.forEach { item ->
                 val selected = currentRoute == item.route
                 val tint = if (selected) colors.primary else colors.faint
+                val reducedMotion = rememberReducedMotion()
+                val tabInteraction = remember { MutableInteractionSource() }
+                val iconScale by animateFloatAsState(
+                    targetValue = if (selected) 1.08f else 0.96f,
+                    animationSpec = if (reducedMotion) {
+                        tween(0)
+                    } else {
+                        spring(dampingRatio = 0.58f, stiffness = 420f)
+                    },
+                    label = "nav_icon_scale_${item.route}"
+                )
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .clickable { onNavigate(item.route) }
+                        .pocketPressScale(tabInteraction, pressedScale = 0.94f)
+                        .clickable(
+                            interactionSource = tabInteraction,
+                            indication = null,
+                            onClick = { onNavigate(item.route) }
+                        )
                         .padding(vertical = 8.dp)
                         .testTag("nav_tab_${item.route}"),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -260,13 +351,18 @@ fun FinanceBottomBar(
                         imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
                         contentDescription = item.label,
                         tint = tint,
-                        modifier = Modifier.size(23.dp)
+                        modifier = Modifier
+                            .size(23.dp)
+                            .graphicsLayer {
+                                scaleX = iconScale
+                                scaleY = iconScale
+                            }
                     )
                     Spacer(modifier = Modifier.height(3.dp))
                     Text(
                         text = item.label,
                         style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            fontWeight = FontWeight.Medium,
                             letterSpacing = 0.sp
                         ),
                         color = if (selected) colors.primary else colors.muted,
@@ -274,6 +370,7 @@ fun FinanceBottomBar(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+            }
             }
         }
     }
@@ -295,6 +392,8 @@ fun PocketInputField(
     minLines: Int = 1,
     maxLines: Int = if (singleLine) 1 else 4,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    trailingIcon: (@Composable () -> Unit)? = null,
     errorText: String? = null,
     optional: Boolean = false
 ) {
@@ -323,15 +422,30 @@ fun PocketInputField(
             }
         }
 
+        val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+        var isFocused by remember { mutableStateOf(false) }
+
         Surface(
             shape = RoundedCornerShape(16.dp),
             color = colors.surfaceMuted,
+            border = if (isFocused) {
+                androidx.compose.foundation.BorderStroke(2.dp, if (!errorText.isNullOrBlank()) colors.negative else colors.primary)
+            } else if (!errorText.isNullOrBlank()) {
+                androidx.compose.foundation.BorderStroke(1.5.dp, colors.negative)
+            } else {
+                null
+            },
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                    .padding(
+                        start = 16.dp,
+                        end = if (trailingIcon != null) 4.dp else 16.dp,
+                        top = if (trailingIcon != null) 4.dp else 14.dp,
+                        bottom = if (trailingIcon != null) 4.dp else 14.dp
+                    ),
                 verticalAlignment = if (singleLine) Alignment.CenterVertically else Alignment.Top
             ) {
                 if (!prefix.isNullOrBlank()) {
@@ -357,12 +471,18 @@ fun PocketInputField(
                         minLines = minLines,
                         maxLines = maxLines,
                         keyboardOptions = keyboardOptions,
+                        visualTransformation = visualTransformation,
+                        interactionSource = interactionSource,
                         textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.ink),
                         cursorBrush = SolidColor(colors.primary),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .onFocusChanged { isFocused = it.isFocused }
                             .then(if (inputTestTag != null) Modifier.testTag(inputTestTag) else Modifier)
                     )
+                }
+                if (trailingIcon != null) {
+                    trailingIcon()
                 }
             }
         }
@@ -396,7 +516,7 @@ fun SetBalanceDialog(
         Surface(
             shape = RoundedCornerShape(26.dp),
             color = colors.surface,
-            shadowElevation = 8.dp,
+            shadowElevation = 0.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
@@ -479,11 +599,21 @@ fun EditProfileDialog(
     var nameText by remember { mutableStateOf(currentName) }
     var bankText by remember { mutableStateOf(currentBank) }
 
+    val initials = remember(nameText, currentName) {
+        val source = nameText.ifBlank { currentName }
+        val parts = source.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+        when {
+            parts.size >= 2 -> "${parts[0].first()}${parts[1].first()}".uppercase(Locale.US)
+            parts.size == 1 -> parts[0].take(2).uppercase(Locale.US)
+            else -> "PW"
+        }
+    }
+
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = RoundedCornerShape(26.dp),
             color = colors.surface,
-            shadowElevation = 8.dp,
+            shadowElevation = 0.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
@@ -491,15 +621,20 @@ fun EditProfileDialog(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Image(
-                    painter = painterResource(id = R.drawable.img_profile_avatar_minimal_1795417639564),
-                    contentDescription = "Profile illustration",
-                    contentScale = ContentScale.Crop,
+                Box(
                     modifier = Modifier
-                        .size(72.dp)
+                        .size(64.dp)
                         .clip(CircleShape)
-                        .scale(1.22f)
-                )
+                        .background(colors.primarySoft),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = initials,
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.primary,
+                        maxLines = 1
+                    )
+                }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
                         text = "Your profile",
@@ -507,7 +642,7 @@ fun EditProfileDialog(
                         color = colors.ink
                     )
                     Text(
-                        text = "Everything stays on your device.",
+                        text = "Synced privately to your account.",
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.muted
                     )
@@ -574,7 +709,7 @@ fun SetSalaryBudgetDialog(
         Surface(
             shape = RoundedCornerShape(26.dp),
             color = colors.surface,
-            shadowElevation = 8.dp,
+            shadowElevation = 0.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(

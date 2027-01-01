@@ -3,13 +3,17 @@ package com.example.ui.screens
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Canvas
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -37,7 +42,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,42 +52,53 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.data.local.BudgetBucket
+import com.example.data.local.TransactionType
 import com.example.ui.theme.BudgetProgress
+import com.example.ui.theme.CategoryBarSegment
 import com.example.ui.theme.CategoryTints
 import com.example.ui.theme.PocketCard
 import com.example.ui.theme.PocketInsetDivider
+import com.example.ui.theme.PocketMotion
 import com.example.ui.theme.PocketTheme
 import com.example.ui.theme.PrimaryPillButton
-import com.example.ui.viewmodel.CategoryBreakdownItem
+import com.example.ui.theme.StackedCategoryBar
+import com.example.ui.theme.pocketEntrance
+import com.example.ui.theme.pocketPressScale
+import com.example.ui.theme.rememberAnimatedDouble
+import com.example.ui.theme.rememberReducedMotion
 import com.example.ui.viewmodel.InsightsUiState
 import com.example.ui.viewmodel.MonthYearKey
-import com.example.ui.viewmodel.MonthlyComparisonBar
 import com.example.util.BucketSummary
 import com.example.util.CategoryIcons
 import com.example.util.LkrFormatter
 import com.example.util.SalaryRuleSummary
 import java.io.OutputStream
+import java.util.Calendar
 import java.util.Locale
-import kotlin.math.atan2
-import kotlin.math.hypot
 
+private enum class ChartPeriodMode {
+    MONTHLY,
+    WEEKLY
+}
+
+private data class SpendBarDatum(
+    val label: String,
+    val amount: Double,
+    val isCurrent: Boolean,
+    val monthKey: MonthYearKey? = null
+)
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun InsightsScreen(
     state: InsightsUiState,
@@ -93,10 +111,15 @@ fun InsightsScreen(
     modifier: Modifier = Modifier
 ) {
     val colors = PocketTheme.colors
+    val reducedMotion = rememberReducedMotion()
+    var entered by remember { mutableStateOf(reducedMotion) }
+    LaunchedEffect(Unit) { entered = true }
+
     val context = LocalContext.current
     var selectedCategoryName by remember(state.selectedMonth) {
         mutableStateOf<String?>(null)
     }
+    var chartMode by remember { mutableStateOf(ChartPeriodMode.MONTHLY) }
 
     val pdfExportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/pdf")
@@ -114,6 +137,72 @@ fun InsightsScreen(
         }
     }
 
+    val weeklyBars = remember(state.monthTransactions, state.daysInMonth) {
+        val buckets = DoubleArray(5)
+        val cal = Calendar.getInstance()
+        state.monthTransactions.forEach { tx ->
+            if (tx.type == TransactionType.EXPENSE) {
+                cal.timeInMillis = tx.timestamp
+                val day = cal.get(Calendar.DAY_OF_MONTH)
+                val weekIdx = ((day - 1) / 7).coerceIn(0, 4)
+                buckets[weekIdx] += tx.amount
+            }
+        }
+        val todayCal = Calendar.getInstance()
+        val isCurrentMonth = state.selectedMonth.year == todayCal.get(Calendar.YEAR) &&
+            state.selectedMonth.monthZeroBased == todayCal.get(Calendar.MONTH)
+        val currentWeekIdx = if (isCurrentMonth) {
+            ((todayCal.get(Calendar.DAY_OF_MONTH) - 1) / 7).coerceIn(0, 4)
+        } else {
+            val lastNonZero = buckets.indexOfLast { it > 0.0 }
+            if (lastNonZero >= 0) lastNonZero else 0
+        }
+        val weekCount = if (state.daysInMonth > 28) 5 else 4
+        (0 until weekCount).map { idx ->
+            SpendBarDatum(
+                label = "W${idx + 1}",
+                amount = buckets[idx],
+                isCurrent = idx == currentWeekIdx
+            )
+        }
+    }
+
+    val monthlyBars = remember(state.sixMonthSeries) {
+        state.sixMonthSeries.map { bar ->
+            SpendBarDatum(
+                label = bar.monthKey.shortMonth(),
+                amount = bar.expense,
+                isCurrent = bar.isSelected,
+                monthKey = bar.monthKey
+            )
+        }
+    }
+
+    val categorySegments = remember(state.categoryBreakdown, colors.isDark) {
+        val top = state.categoryBreakdown.take(5)
+        val rest = state.categoryBreakdown.drop(5)
+        val items = top.map {
+            CategoryBarSegment(
+                name = it.categoryName,
+                amount = it.amount,
+                percentage = it.percentage,
+                color = CategoryTints.chartColorFor(it.categoryName, colors.isDark)
+            )
+        }
+        if (rest.isNotEmpty()) {
+            val restAmt = rest.sumOf { it.amount }
+            val restPct = rest.sumOf { it.percentage.toDouble() }.toFloat()
+            items + CategoryBarSegment(
+                name = "Others",
+                amount = restAmt,
+                percentage = restPct,
+                color = colors.faint
+            )
+        } else {
+            items
+        }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -128,9 +217,11 @@ fun InsightsScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // Month switcher pill chips + prev/next arrows
-            item {
+            item(key = "insights_month_row") {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .pocketEntrance(entered, delayMillis = 0),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -152,13 +243,31 @@ fun InsightsScreen(
                             modifier = Modifier.weight(1f),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            items(state.sixMonthSeries, key = { "${it.monthKey.year}_${it.monthKey.monthZeroBased}" }) { bar ->
+                            items(
+                                state.sixMonthSeries,
+                                key = { "${it.monthKey.year}_${it.monthKey.monthZeroBased}" }
+                            ) { bar ->
                                 val selected = bar.isSelected
+                                val chipInteraction = remember { MutableInteractionSource() }
+                                val colorSpec = if (reducedMotion) tween<Color>(0) else tween(PocketMotion.CrossfadeMs, easing = PocketMotion.EaseOut)
+                                val chipBg by animateColorAsState(
+                                    targetValue = if (selected) colors.ink else colors.surface,
+                                    animationSpec = colorSpec,
+                                    label = "insights_month_bg"
+                                )
+                                val chipFg by animateColorAsState(
+                                    targetValue = if (selected) colors.bg else colors.muted,
+                                    animationSpec = colorSpec,
+                                    label = "insights_month_fg"
+                                )
                                 Surface(
                                     onClick = { onSelectMonth(bar.monthKey) },
+                                    interactionSource = chipInteraction,
                                     shape = CircleShape,
-                                    color = if (selected) colors.ink else colors.surface,
-                                    modifier = Modifier.heightIn(min = 48.dp)
+                                    color = chipBg,
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .pocketPressScale(chipInteraction)
                                 ) {
                                     Box(
                                         contentAlignment = Alignment.Center,
@@ -167,7 +276,7 @@ fun InsightsScreen(
                                         Text(
                                             text = bar.monthKey.shortMonth(),
                                             style = MaterialTheme.typography.labelMedium,
-                                            color = if (selected) colors.bg else colors.muted
+                                            color = chipFg
                                         )
                                     }
                                 }
@@ -201,10 +310,31 @@ fun InsightsScreen(
                 }
             }
 
-            // Summary Hero Card: Spent, Income, Saved, Big Savings Rate %
-            item {
-                val savedPositive = state.savedThisMonth >= 0
-                PocketCard {
+            // Summary card: big savings rate %, income, spend, saved (consistent LKR format)
+            item(key = "insights_summary_card") {
+                val savedPositive = state.savedThisMonth >= 0.0
+                val monthIncome = state.totalSpend + state.savedThisMonth
+                val animatedRate = rememberAnimatedDouble(
+                    targetValue = state.savingsRatePercent.toDouble(),
+                    startFromZero = false
+                )
+                val animatedSaved = rememberAnimatedDouble(
+                    targetValue = if (savedPositive) state.savedThisMonth else -state.savedThisMonth,
+                    startFromZero = false
+                )
+                val animatedIncome = rememberAnimatedDouble(
+                    targetValue = monthIncome.coerceAtLeast(0.0),
+                    startFromZero = false
+                )
+                val animatedSpend = rememberAnimatedDouble(
+                    targetValue = state.totalSpend,
+                    startFromZero = false
+                )
+                val animatedDaily = rememberAnimatedDouble(
+                    targetValue = state.dailyAverage,
+                    startFromZero = false
+                )
+                PocketCard(modifier = Modifier.pocketEntrance(entered, delayMillis = 50)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -212,47 +342,36 @@ fun InsightsScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = state.selectedMonth.label().uppercase(Locale.US),
+                                text = "SAVINGS RATE · ${state.selectedMonth.shortMonth().uppercase(Locale.US)}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = colors.muted
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = LkrFormatter.format(state.totalSpend),
+                                text = String.format(Locale.US, "%.0f%%", animatedRate),
                                 style = MaterialTheme.typography.displaySmall,
-                                color = colors.ink,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                color = if (savedPositive) colors.positive else colors.negative,
+                                maxLines = 1
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = "spent across ${state.daysInMonth} days · ${LkrFormatter.formatCompactK(state.dailyAverage)}/day",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.muted
+                                text = if (savedPositive) {
+                                    "Saved ${LkrFormatter.format(animatedSaved)} this month"
+                                } else {
+                                    "Spent ${LkrFormatter.format(animatedSaved)} over income"
+                                },
+                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                color = if (savedPositive) colors.muted else colors.negative
                             )
                         }
 
-                        Spacer(modifier = Modifier.width(12.dp))
-
-                        Column(horizontalAlignment = Alignment.End) {
+                        if (state.spendDeltaPercent != null) {
+                            val delta = state.spendDeltaPercent
+                            val isLess = delta <= 0f
                             Surface(
                                 shape = CircleShape,
-                                color = if (savedPositive) colors.positiveSoft else colors.negativeSoft
+                                color = if (isLess) colors.positiveSoft else colors.negativeSoft
                             ) {
-                                Text(
-                                    text = String.format(Locale.US, "%.0f%% saved", state.savingsRatePercent),
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        letterSpacing = 0.sp,
-                                        fontFeatureSettings = "tnum"
-                                    ),
-                                    color = if (savedPositive) colors.positive else colors.negative,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                )
-                            }
-                            if (state.spendDeltaPercent != null) {
-                                val delta = state.spendDeltaPercent
-                                val isLess = delta <= 0f
-                                Spacer(modifier = Modifier.height(6.dp))
                                 Text(
                                     text = String.format(
                                         Locale.US,
@@ -261,18 +380,21 @@ fun InsightsScreen(
                                         if (isLess) "less" else "more",
                                         state.prevMonthShortLabel
                                     ),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (isLess) colors.muted else colors.negative
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        letterSpacing = 0.sp,
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    color = if (isLess) colors.positive else colors.negative,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                 )
                             }
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(18.dp))
+                    Spacer(modifier = Modifier.height(16.dp))
                     PocketInsetDivider(startIndent = 0.dp)
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    val monthIncome = state.totalSpend + state.savedThisMonth
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
@@ -281,10 +403,11 @@ fun InsightsScreen(
                             Text("Income", style = MaterialTheme.typography.bodySmall, color = colors.muted)
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = LkrFormatter.formatCompactK(monthIncome.coerceAtLeast(0.0)),
+                                text = LkrFormatter.format(animatedIncome),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = colors.positive,
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         VerticalDivider(
@@ -295,37 +418,149 @@ fun InsightsScreen(
                             color = colors.divider
                         )
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Saved", style = MaterialTheme.typography.bodySmall, color = colors.muted)
+                            Text("Spent", style = MaterialTheme.typography.bodySmall, color = colors.muted)
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = LkrFormatter.formatMuseSigned(state.savedThisMonth, savedPositive),
+                                text = LkrFormatter.format(animatedSpend),
                                 style = MaterialTheme.typography.labelLarge,
-                                color = if (savedPositive) colors.positive else colors.negative,
+                                color = colors.ink,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "Daily average: ${LkrFormatter.format(animatedDaily)} across ${state.daysInMonth} days",
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = colors.muted
+                    )
                 }
             }
 
-            // 50/30/20 Salary Rule Card
-            item {
-                MuseSalaryRuleCard(
-                    selectedMonth = state.selectedMonth,
-                    summary = state.salaryRule,
-                    onEditSalaryClick = onEditSalaryClick,
-                    onManageCategoriesClick = onManageCategoriesClick
-                )
+            // Clean spend bar chart with Monthly / Weekly toggle (no gridlines, top labels)
+            item(key = "insights_trend_card") {
+                val activeBars = if (chartMode == ChartPeriodMode.MONTHLY) monthlyBars else weeklyBars
+                PocketCard(
+                    modifier = Modifier
+                        .pocketEntrance(entered, delayMillis = 100)
+                        .testTag("insights_line_chart")
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Spending trend",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = colors.ink
+                            )
+                            Text(
+                                text = if (chartMode == ChartPeriodMode.MONTHLY) {
+                                    "6-month expenses"
+                                } else {
+                                    "${state.selectedMonth.shortMonth()} by week"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.muted
+                            )
+                        }
+
+                        // Quiet Monthly / Weekly pill toggle with sliding thumb
+                        Surface(
+                            shape = CircleShape,
+                            color = colors.surfaceMuted
+                        ) {
+                            val pillWidth = 116.dp
+                            val thumbOffset by animateDpAsState(
+                                targetValue = if (chartMode == ChartPeriodMode.WEEKLY) 56.dp else 0.dp,
+                                animationSpec = if (reducedMotion) {
+                                    tween(0)
+                                } else {
+                                    tween(durationMillis = PocketMotion.CrossfadeMs, easing = PocketMotion.EaseOut)
+                                },
+                                label = "insights_period_thumb"
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .width(pillWidth)
+                                    .padding(3.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .offset(x = thumbOffset)
+                                        .width(54.dp)
+                                        .height(38.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.ink)
+                                )
+                                Row(modifier = Modifier.fillMaxWidth()) {
+                                    listOf(
+                                        ChartPeriodMode.MONTHLY to "Month",
+                                        ChartPeriodMode.WEEKLY to "Week"
+                                    ).forEach { (period, label) ->
+                                        val selected = chartMode == period
+                                        val labelColor by animateColorAsState(
+                                            targetValue = if (selected) colors.bg else colors.muted,
+                                            animationSpec = if (reducedMotion) tween(0) else tween(PocketMotion.CrossfadeMs, easing = PocketMotion.EaseOut),
+                                            label = "insights_period_fg"
+                                        )
+                                        val interaction = remember { MutableInteractionSource() }
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .minimumInteractiveComponentSize()
+                                                .heightIn(min = 38.dp)
+                                                .clip(CircleShape)
+                                                .pocketPressScale(interaction)
+                                                .clickable(
+                                                    interactionSource = interaction,
+                                                    indication = null
+                                                ) { chartMode = period }
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp),
+                                                color = labelColor,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(18.dp))
+
+                    val maxVal = activeBars.maxOfOrNull { it.amount }?.coerceAtLeast(1.0) ?: 1.0
+                    if (activeBars.all { it.amount <= 0.0 }) {
+                        Text(
+                            text = "No expenses recorded for this period yet.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.muted
+                        )
+                    } else {
+                        SimpleSpendBarChart(
+                            bars = activeBars,
+                            maxValue = maxVal,
+                            onBarClick = { datum ->
+                                if (datum.monthKey != null) {
+                                    onSelectMonth(datum.monthKey)
+                                }
+                            }
+                        )
+                    }
+                }
             }
 
-            // Expense Breakdown Card (Donut + Tinted Category Rows with Share Bars)
-            item {
-                val activeSlice = state.categoryBreakdown.firstOrNull {
-                    it.categoryName == selectedCategoryName
-                } ?: state.categoryBreakdown.firstOrNull()
-
-                PocketCard {
+            // Category breakdown: shared StackedCategoryBar + legend + category rows
+            item(key = "insights_categories_card") {
+                PocketCard(modifier = Modifier.pocketEntrance(entered, delayMillis = 150)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -354,46 +589,28 @@ fun InsightsScreen(
                     }
 
                     if (state.categoryBreakdown.isEmpty()) {
-                        Spacer(modifier = Modifier.height(14.dp))
+                        Spacer(modifier = Modifier.height(12.dp))
                         Text(
                             text = "No expenses recorded in ${state.selectedMonth.label()}.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = colors.muted
                         )
                     } else {
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Box(
-                            modifier = Modifier.fillMaxWidth(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            MuseDonutChart(
-                                items = state.categoryBreakdown,
-                                selectedCategory = activeSlice?.categoryName,
-                                trackColor = colors.surfaceMuted,
-                                isDark = colors.isDark,
-                                onSelectCategory = { name ->
+                        Spacer(modifier = Modifier.height(14.dp))
+                        StackedCategoryBar(
+                            segments = categorySegments,
+                            selectedName = selectedCategoryName,
+                            valueFormatter = { LkrFormatter.format(it) },
+                            onSegmentClick = { name ->
+                                if (name != "Others") {
                                     selectedCategoryName = if (selectedCategoryName == name) null else name
                                 }
-                            )
-                            if (activeSlice != null) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text(
-                                        text = "${activeSlice.percentage.toInt()}%",
-                                        style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum"),
-                                        color = colors.ink
-                                    )
-                                    Text(
-                                        text = activeSlice.categoryName,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = colors.muted,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
                             }
-                        }
+                        )
 
                         Spacer(modifier = Modifier.height(16.dp))
+                        PocketInsetDivider(startIndent = 0.dp)
+                        Spacer(modifier = Modifier.height(6.dp))
 
                         state.categoryBreakdown.forEachIndexed { index, item ->
                             val isHighlighted = item.categoryName == selectedCategoryName
@@ -446,7 +663,8 @@ fun InsightsScreen(
                                     Text(
                                         text = LkrFormatter.format(item.amount),
                                         style = MaterialTheme.typography.labelLarge,
-                                        color = colors.ink
+                                        color = colors.ink,
+                                        maxLines = 1
                                     )
                                 }
                                 BudgetProgress(
@@ -464,18 +682,19 @@ fun InsightsScreen(
                 }
             }
 
-            // 6-Month Trend Line Chart (preserves user's explicit line chart preference in clean Muse aesthetic)
-            item {
-                SixMonthTrendLineCard(
+            // 50/30/20 Salary Rule Card
+            item(key = "insights_salary_card") {
+                InsightsSalaryRuleCard(
                     selectedMonth = state.selectedMonth,
-                    savedThisMonth = state.savedThisMonth,
-                    bars = state.sixMonthSeries,
-                    onSelectMonth = onSelectMonth
+                    summary = state.salaryRule,
+                    onEditSalaryClick = onEditSalaryClick,
+                    onManageCategoriesClick = onManageCategoriesClick,
+                    modifier = Modifier.pocketEntrance(entered, delayMillis = 200)
                 )
             }
 
             // Single primary pill action for PDF Export
-            item {
+            item(key = "insights_pdf_button") {
                 PrimaryPillButton(
                     text = "Download ${state.selectedMonth.shortMonth()} PDF report",
                     onClick = {
@@ -489,7 +708,9 @@ fun InsightsScreen(
                             modifier = Modifier.size(20.dp)
                         )
                     },
-                    modifier = Modifier.testTag("export_pdf_button")
+                    modifier = Modifier
+                        .pocketEntrance(entered, delayMillis = 250)
+                        .testTag("export_pdf_button")
                 )
             }
         }
@@ -497,329 +718,120 @@ fun InsightsScreen(
 }
 
 @Composable
-private fun MuseDonutChart(
-    items: List<CategoryBreakdownItem>,
-    selectedCategory: String?,
-    trackColor: Color,
-    isDark: Boolean,
-    onSelectCategory: (String) -> Unit
-) {
-    val gapDegrees = if (items.size > 1) 4f else 0f
-    val totalGap = gapDegrees * items.size
-    val usableDegrees = (360f - totalGap).coerceAtLeast(1f)
-
-    val sliceAngles = remember(items) {
-        var currentStart = -90f
-        items.map { item ->
-            val sweep = (item.percentage / 100f) * usableDegrees
-            val triple = Triple(item.categoryName, currentStart, sweep)
-            currentStart += sweep + gapDegrees
-            triple
-        }
-    }
-
-    Canvas(
-        modifier = Modifier
-            .size(188.dp)
-            .pointerInput(sliceAngles) {
-                detectTapGestures { offset ->
-                    val center = Offset(size.width / 2f, size.height / 2f)
-                    val dx = offset.x - center.x
-                    val dy = offset.y - center.y
-                    val dist = hypot(dx, dy)
-                    val outerRadius = minOf(size.width, size.height) / 2f
-                    val innerRadius = outerRadius * 0.45f
-                    if (dist in innerRadius..outerRadius) {
-                        var angle = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
-                        if (angle < -90f) angle += 360f
-                        val hit = sliceAngles.firstOrNull { (_, start, sweep) ->
-                            angle >= start && angle <= start + sweep
-                        }
-                        if (hit != null) {
-                            onSelectCategory(hit.first)
-                        }
-                    }
-                }
-            }
-    ) {
-        val strokeWidth = 22.dp.toPx()
-        val inset = strokeWidth / 2f + 6.dp.toPx()
-        val arcSize = Size(size.width - inset * 2, size.height - inset * 2)
-        val topLeft = Offset(inset, inset)
-
-        drawArc(
-            color = trackColor,
-            startAngle = 0f,
-            sweepAngle = 360f,
-            useCenter = false,
-            topLeft = topLeft,
-            size = arcSize,
-            style = Stroke(width = strokeWidth)
-        )
-
-        sliceAngles.forEachIndexed { index, (catName, startAngle, sweepAngle) ->
-            val item = items[index]
-            val isSelected = selectedCategory == null || selectedCategory == catName
-            val alpha = if (isSelected) 1f else 0.30f
-            val sliceColor = CategoryTints.chartColorFor(item.categoryName, isDark)
-            val width = if (selectedCategory == catName) strokeWidth + 4.dp.toPx() else strokeWidth
-            if (sweepAngle > 0.5f) {
-                drawArc(
-                    color = sliceColor.copy(alpha = alpha),
-                    startAngle = startAngle,
-                    sweepAngle = sweepAngle,
-                    useCenter = false,
-                    topLeft = topLeft,
-                    size = arcSize,
-                    style = Stroke(width = width, cap = StrokeCap.Round)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SixMonthTrendLineCard(
-    selectedMonth: MonthYearKey,
-    savedThisMonth: Double,
-    bars: List<MonthlyComparisonBar>,
-    onSelectMonth: (MonthYearKey) -> Unit
+private fun SimpleSpendBarChart(
+    bars: List<SpendBarDatum>,
+    maxValue: Double,
+    onBarClick: (SpendBarDatum) -> Unit
 ) {
     val colors = PocketTheme.colors
-    val maxVal = remember(bars) {
-        bars.maxOfOrNull { maxOf(it.income, it.expense) }?.coerceAtLeast(1.0) ?: 1.0
-    }
-    val selectedBar = remember(bars) {
-        bars.firstOrNull { it.isSelected } ?: bars.lastOrNull()
-    }
+    val reducedMotion = rememberReducedMotion()
+    var chartStarted by remember(bars.size) { mutableStateOf(reducedMotion) }
+    LaunchedEffect(bars.size) { chartStarted = true }
 
-    val incomeColor = colors.positive
-    val expenseColor = colors.primary
-    val surfaceColor = colors.surface
-    val dividerColor = colors.divider
-
-    PocketCard {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Top
-        ) {
-            Column {
-                Text(
-                    text = "Income vs spending",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = colors.ink
-                )
-                Text(
-                    text = "6-month trend",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.muted
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                LegendDot(label = "Income", color = incomeColor)
-                LegendDot(label = "Spent", color = expenseColor)
-            }
-        }
-
-        if (bars.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(16.dp))
-            Canvas(
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(176.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.Bottom
+    ) {
+        bars.forEachIndexed { idx, datum ->
+            val ratio = (datum.amount / maxValue).toFloat().coerceIn(0f, 1f)
+            val targetColor = if (datum.isCurrent) colors.primary else colors.primary.copy(alpha = 0.40f)
+            val barColor by animateColorAsState(
+                targetValue = if (datum.amount > 0.0) targetColor else colors.surfaceMuted,
+                animationSpec = if (reducedMotion) tween(0) else tween(PocketMotion.CrossfadeMs, easing = PocketMotion.EaseOut),
+                label = "insights_bar_color_$idx"
+            )
+            val growProgress by animateFloatAsState(
+                targetValue = if (chartStarted || reducedMotion) 1f else 0f,
+                animationSpec = if (reducedMotion) {
+                    tween(0)
+                } else {
+                    tween(
+                        durationMillis = PocketMotion.ChartBarMs,
+                        delayMillis = idx * PocketMotion.ChartStaggerMs,
+                        easing = PocketMotion.EaseOut
+                    )
+                },
+                label = "insights_bar_grow_$idx"
+            )
+            val barHeightFraction = if (datum.amount > 0.0) ratio.coerceAtLeast(0.06f) else 0.02f
+            val animatedHeightFraction by animateFloatAsState(
+                targetValue = barHeightFraction,
+                animationSpec = if (reducedMotion) tween(0) else tween(PocketMotion.ValueChangeMs, easing = PocketMotion.EaseOut),
+                label = "insights_bar_height_$idx"
+            )
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(164.dp)
-                    .testTag("insights_line_chart")
-                    .pointerInput(bars) {
-                        detectTapGestures { offset ->
-                            if (bars.isNotEmpty() && size.width > 0) {
-                                val stepX = size.width.toFloat() / bars.size
-                                val tappedIdx = (offset.x / stepX).toInt().coerceIn(0, bars.lastIndex)
-                                onSelectMonth(bars[tappedIdx].monthKey)
-                            }
-                        }
-                    }
+                    .weight(1f)
+                    .clickable(enabled = datum.monthKey != null) { onBarClick(datum) },
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Bottom
             ) {
-                val topPad = 14.dp.toPx()
-                val bottomPad = 10.dp.toPx()
-                val chartHeight = (size.height - topPad - bottomPad).coerceAtLeast(1f)
-                val baselineY = topPad + chartHeight
-                val stepX = size.width / bars.size
-
-                // Minimal baseline only (calm Muse aesthetic)
-                drawLine(
-                    color = dividerColor,
-                    start = Offset(0f, baselineY),
-                    end = Offset(size.width, baselineY),
-                    strokeWidth = 1.dp.toPx()
+                Text(
+                    text = if (datum.amount > 0.0) shortBarLabel(datum.amount) else "",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 11.sp,
+                        letterSpacing = 0.sp,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = if (datum.isCurrent) colors.ink else colors.muted,
+                    maxLines = 1,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.graphicsLayer { alpha = growProgress }
                 )
-
-                val incomePoints = bars.mapIndexed { index, bar ->
-                    val x = (index + 0.5f) * stepX
-                    val y = baselineY - (bar.income / maxVal).toFloat().coerceIn(0f, 1f) * chartHeight
-                    Offset(x, y)
-                }
-                val expensePoints = bars.mapIndexed { index, bar ->
-                    val x = (index + 0.5f) * stepX
-                    val y = baselineY - (bar.expense / maxVal).toFloat().coerceIn(0f, 1f) * chartHeight
-                    Offset(x, y)
-                }
-
-                val selectedIndex = bars.indexOfFirst { it.isSelected }
-                if (selectedIndex >= 0) {
-                    val selX = (selectedIndex + 0.5f) * stepX
-                    drawLine(
-                        color = dividerColor,
-                        start = Offset(selX, topPad),
-                        end = Offset(selX, baselineY),
-                        strokeWidth = 1.5.dp.toPx(),
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
-                    )
-                }
-
-                fun smoothPath(pts: List<Offset>): Path = Path().apply {
-                    if (pts.isEmpty()) return@apply
-                    moveTo(pts.first().x, pts.first().y)
-                    for (i in 1 until pts.size) {
-                        val prev = pts[i - 1]
-                        val curr = pts[i]
-                        val midX = (prev.x + curr.x) / 2f
-                        cubicTo(midX, prev.y, midX, curr.y, curr.x, curr.y)
-                    }
-                }
-
-                fun areaPath(line: Path, pts: List<Offset>): Path = Path().apply {
-                    addPath(line)
-                    if (pts.isNotEmpty()) {
-                        lineTo(pts.last().x, baselineY)
-                        lineTo(pts.first().x, baselineY)
-                        close()
-                    }
-                }
-
-                val incPath = smoothPath(incomePoints)
-                val expPath = smoothPath(expensePoints)
-
-                drawPath(
-                    path = areaPath(incPath, incomePoints),
-                    brush = Brush.verticalGradient(
-                        colors = listOf(incomeColor.copy(alpha = 0.12f), Color.Transparent),
-                        startY = topPad,
-                        endY = baselineY
-                    )
-                )
-                drawPath(
-                    path = areaPath(expPath, expensePoints),
-                    brush = Brush.verticalGradient(
-                        colors = listOf(expenseColor.copy(alpha = 0.12f), Color.Transparent),
-                        startY = topPad,
-                        endY = baselineY
-                    )
-                )
-
-                drawPath(
-                    path = incPath,
-                    color = incomeColor,
-                    style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                )
-                drawPath(
-                    path = expPath,
-                    color = expenseColor,
-                    style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                )
-
-                bars.forEachIndexed { index, bar ->
-                    val incPt = incomePoints[index]
-                    val expPt = expensePoints[index]
-                    val dotRadius = if (bar.isSelected) 5.dp.toPx() else 3.dp.toPx()
-                    drawCircle(color = surfaceColor, radius = dotRadius + 1.5.dp.toPx(), center = incPt)
-                    drawCircle(color = incomeColor, radius = dotRadius, center = incPt)
-                    drawCircle(color = surfaceColor, radius = dotRadius + 1.5.dp.toPx(), center = expPt)
-                    drawCircle(color = expenseColor, radius = dotRadius, center = expPt)
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                bars.forEach { bar ->
+                Spacer(modifier = Modifier.height(6.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(116.dp),
+                    contentAlignment = Alignment.BottomCenter
+                ) {
                     Box(
                         modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 36.dp)
-                            .clip(CircleShape)
-                            .background(if (bar.isSelected) colors.surfaceMuted else Color.Transparent)
-                            .clickable { onSelectMonth(bar.monthKey) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = bar.monthKey.shortMonth(),
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                letterSpacing = 0.sp,
-                                fontWeight = if (bar.isSelected) FontWeight.Bold else FontWeight.Medium
-                            ),
-                            color = if (bar.isSelected) colors.ink else colors.muted
-                        )
-                    }
-                }
-            }
-
-            if (selectedBar != null) {
-                Spacer(modifier = Modifier.height(10.dp))
-                PocketInsetDivider(startIndent = 0.dp)
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "${selectedMonth.shortMonth()} net",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.muted
-                    )
-                    Text(
-                        text = LkrFormatter.formatMuseSigned(savedThisMonth, savedThisMonth >= 0),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (savedThisMonth >= 0) colors.positive else colors.negative
+                            .fillMaxWidth(0.72f)
+                            .height((116f * animatedHeightFraction).dp)
+                            .graphicsLayer {
+                                transformOrigin = TransformOrigin(0.5f, 1f)
+                                scaleY = growProgress.coerceAtLeast(0.02f)
+                            }
+                            .clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp, bottomStart = 4.dp, bottomEnd = 4.dp))
+                            .background(barColor)
                     )
                 }
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = datum.label,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        letterSpacing = 0.sp,
+                        fontWeight = if (datum.isCurrent) FontWeight.SemiBold else FontWeight.Medium
+                    ),
+                    color = if (datum.isCurrent) colors.ink else colors.muted,
+                    maxLines = 1
+                )
             }
         }
     }
 }
 
-@Composable
-private fun LegendDot(label: String, color: Color) {
-    val colors = PocketTheme.colors
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(8.dp)
-                .clip(CircleShape)
-                .background(color)
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            color = colors.muted
-        )
+private fun shortBarLabel(amount: Double): String {
+    return when {
+        amount >= 1000.0 -> String.format(Locale.US, "%.0fk", amount / 1000.0)
+        else -> String.format(Locale.US, "%.0f", amount)
     }
 }
 
 @Composable
-private fun MuseSalaryRuleCard(
+private fun InsightsSalaryRuleCard(
     selectedMonth: MonthYearKey,
     summary: SalaryRuleSummary,
     onEditSalaryClick: () -> Unit,
-    onManageCategoriesClick: () -> Unit
+    onManageCategoriesClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val colors = PocketTheme.colors
-    PocketCard(modifier = Modifier.testTag("insights_salary_rule_card")) {
+    PocketCard(modifier = modifier.testTag("insights_salary_rule_card")) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -837,25 +849,29 @@ private fun MuseSalaryRuleCard(
                         summary.hasSalaryBase -> "From ${selectedMonth.shortMonth()} income · ${LkrFormatter.format(summary.salaryBase)}"
                         else -> "Set monthly salary or log income"
                     },
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                     color = colors.muted
                 )
             }
+            Spacer(modifier = Modifier.width(8.dp))
+            val editInteraction = remember { MutableInteractionSource() }
             Surface(
                 onClick = onEditSalaryClick,
+                interactionSource = editInteraction,
                 shape = CircleShape,
                 color = colors.surfaceMuted,
                 modifier = Modifier
-                    .heightIn(min = 38.dp)
+                    .heightIn(min = 48.dp)
+                    .pocketPressScale(editInteraction)
                     .testTag("insights_edit_salary_button")
             ) {
                 Box(
                     contentAlignment = Alignment.Center,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
                 ) {
                     Text(
                         text = if (summary.isCustomSalary) "Edit" else "Set salary",
-                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp),
+                        style = MaterialTheme.typography.labelMedium,
                         color = colors.ink
                     )
                 }
@@ -871,15 +887,15 @@ private fun MuseSalaryRuleCard(
             )
         } else {
             Spacer(modifier = Modifier.height(16.dp))
-            MuseBucketRow(bucketSummary = summary.needs, isSavings = false)
+            InsightsBucketRow(bucketSummary = summary.needs, isSavings = false)
             Spacer(modifier = Modifier.height(14.dp))
             PocketInsetDivider(startIndent = 0.dp)
             Spacer(modifier = Modifier.height(14.dp))
-            MuseBucketRow(bucketSummary = summary.wants, isSavings = false)
+            InsightsBucketRow(bucketSummary = summary.wants, isSavings = false)
             Spacer(modifier = Modifier.height(14.dp))
             PocketInsetDivider(startIndent = 0.dp)
             Spacer(modifier = Modifier.height(14.dp))
-            MuseBucketRow(bucketSummary = summary.savings, isSavings = true)
+            InsightsBucketRow(bucketSummary = summary.savings, isSavings = true)
 
             Spacer(modifier = Modifier.height(12.dp))
             TextButton(
@@ -900,7 +916,7 @@ private fun MuseSalaryRuleCard(
 }
 
 @Composable
-private fun MuseBucketRow(
+private fun InsightsBucketRow(
     bucketSummary: BucketSummary,
     isSavings: Boolean
 ) {
@@ -917,13 +933,13 @@ private fun MuseBucketRow(
     }
     val statusText = when {
         isSavings && bucketSummary.remainingOrDelta >= 0 ->
-            "Ahead by ${LkrFormatter.formatCompactK(bucketSummary.remainingOrDelta)}"
+            "Ahead by ${LkrFormatter.format(bucketSummary.remainingOrDelta)}"
         isSavings ->
-            "${LkrFormatter.formatCompactK(-bucketSummary.remainingOrDelta)} short of goal"
+            "${LkrFormatter.format(-bucketSummary.remainingOrDelta)} short of goal"
         bucketSummary.remainingOrDelta >= 0 ->
-            "${LkrFormatter.formatCompactK(bucketSummary.remainingOrDelta)} left of ${LkrFormatter.formatCompactK(bucketSummary.targetAmount)}"
+            "${LkrFormatter.format(bucketSummary.remainingOrDelta)} left of ${LkrFormatter.format(bucketSummary.targetAmount)}"
         else ->
-            "Over by ${LkrFormatter.formatCompactK(-bucketSummary.remainingOrDelta)}"
+            "Over by ${LkrFormatter.format(-bucketSummary.remainingOrDelta)}"
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -943,16 +959,20 @@ private fun MuseBucketRow(
                 color = if (isOver) colors.negative else colors.ink
             )
         }
-        BudgetProgress(fraction = fraction, fillColor = barColor, height = 7.dp)
+        BudgetProgress(fraction = fraction, fillColor = barColor, height = 8.dp)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
                 text = statusText,
-                style = MaterialTheme.typography.bodySmall,
-                color = if (isOver) colors.negative else colors.muted
+                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                color = if (isOver) colors.negative else colors.muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
+            Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = "${bucketSummary.actualPercent.toInt().coerceAtLeast(0)}% of pay",
                 style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),

@@ -1,11 +1,15 @@
 package com.example.ui.theme
 
+import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 
 enum class ThemeMode {
     LIGHT,
@@ -66,6 +70,15 @@ fun FinanceTrackerTheme(
     }
 
     val pocketColors = if (useDarkTheme) DarkPocketColors else LightPocketColors
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? Activity)?.window ?: return@SideEffect
+            val controller = WindowCompat.getInsetsController(window, view)
+            controller.isAppearanceLightStatusBars = !useDarkTheme
+            controller.isAppearanceLightNavigationBars = !useDarkTheme
+        }
+    }
 
     PocketwiseTheme(darkTheme = useDarkTheme) {
         CompositionLocalProvider(LocalSereneColors provides pocketColors.toExtendedColors()) {

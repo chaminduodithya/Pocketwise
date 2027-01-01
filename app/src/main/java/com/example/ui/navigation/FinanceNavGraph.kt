@@ -1,22 +1,33 @@
 package com.example.ui.navigation
 
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -25,6 +36,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -54,7 +67,11 @@ import com.example.ui.screens.ManageCategoriesScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.AddExpenseBar
 import com.example.ui.theme.FinanceTrackerTheme
+import com.example.ui.theme.LocalAmbientSurface
+import com.example.ui.theme.PocketAmbientBackground
+import com.example.ui.theme.PocketMotion
 import com.example.ui.theme.PocketTheme
+import com.example.ui.theme.rememberReducedMotion
 import com.example.ui.viewmodel.FinanceViewModel
 import com.example.util.DateFormatters
 import kotlinx.coroutines.launch
@@ -72,6 +89,15 @@ object Routes {
     const val ACCOUNT = "account"
 }
 
+private data class TransactionSheetRequest(
+    val txId: Long = -1L,
+    val defaultType: TransactionType = TransactionType.EXPENSE,
+    val capturedId: Long = -1L,
+    val initialCategory: String? = null,
+    val initialTitle: String? = null
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FinanceTrackerApp(
     viewModel: FinanceViewModel,
@@ -93,11 +119,11 @@ fun FinanceTrackerApp(
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route ?: Routes.HOME
 
+    var txSheetRequest by remember { mutableStateOf<TransactionSheetRequest?>(null) }
+
     LaunchedEffect(openAddExpenseTrigger) {
         if (openAddExpenseTrigger > 0) {
-            navController.navigate("${Routes.ADD_TRANSACTION}?txId=-1&defaultType=EXPENSE") {
-                launchSingleTop = true
-            }
+            txSheetRequest = TransactionSheetRequest(txId = -1L, defaultType = TransactionType.EXPENSE)
             onAddExpenseTriggerHandled()
         }
     }
@@ -131,31 +157,46 @@ fun FinanceTrackerApp(
 
     FinanceTrackerTheme(themeMode = userPrefs.themeMode) {
         val colors = PocketTheme.colors
+        val reducedMotion = rememberReducedMotion()
         val currentMonthName = remember { DateFormatters.formatCurrentMonthName() }
+        val todayLabel = remember { DateFormatters.formatMuseDayGroupHeader(System.currentTimeMillis()) }
+        val firstName = remember(userPrefs.userName) {
+            userPrefs.userName.trim().substringBefore(" ").takeIf { it.isNotBlank() }
+        }
+        val homeSubtitle = if (firstName != null) "Hi, $firstName · $todayLabel" else todayLabel
 
-        Scaffold(
-            containerColor = colors.bg,
-            contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-            topBar = {
-                when {
-                    isTabRoute -> {
-                        val (title, subtitle) = when (currentRoute) {
-                            Routes.HOME -> currentMonthName to "everything about your money this month"
-                            Routes.ACTIVITY -> "Activity" to "every transaction, searchable and grouped"
-                            Routes.GOALS -> "Goals" to "things you are saving up for"
-                            Routes.INSIGHTS -> "Insights" to "monthly trends and 50/30/20 split"
-                            Routes.SETTINGS -> "Settings" to "preferences, cloud sync and backup"
-                            else -> currentMonthName to "everything about your money this month"
+        val isAmbientRoute = currentRoute == Routes.HOME || (currentRoute == Routes.ACTIVITY && colors.isDark)
+        val ambientIntensity = if (currentRoute == Routes.HOME) 1f else 0.68f
+        val scaffoldContent: @Composable () -> Unit = {
+            Scaffold(
+                containerColor = if (isAmbientRoute) Color.Transparent else colors.bg,
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+                topBar = {
+                    when {
+                        isTabRoute -> {
+                            val (title, subtitle) = when (currentRoute) {
+                                Routes.HOME -> currentMonthName to homeSubtitle
+                                Routes.ACTIVITY -> "Activity" to "every transaction, searchable and grouped"
+                                Routes.GOALS -> "Goals" to "things you are saving up for"
+                                Routes.INSIGHTS -> "Insights" to "monthly trends and 50/30/20 split"
+                                Routes.SETTINGS -> "Settings" to "preferences, cloud sync and backup"
+                                else -> currentMonthName to homeSubtitle
+                            }
+                            val isLightHome = currentRoute == Routes.HOME && !colors.isDark
+                            FinanceTabTopBar(
+                                title = title,
+                                subtitle = subtitle,
+                                userName = userPrefs.userName,
+                                showProfileAvatar = currentRoute == Routes.HOME,
+                                showNotificationBell = isLightHome,
+                                hasPendingAlerts = homeState.pendingCapturedCount > 0,
+                                useLightAiryStyle = isLightHome,
+                                containerColor = if (isAmbientRoute) Color.Transparent else colors.bg,
+                                onNotificationClick = { navController.navigate(Routes.AUTO_CAPTURE) },
+                                onProfileClick = { navController.navigate(Routes.ACCOUNT) }
+                            )
                         }
-                        FinanceTabTopBar(
-                            title = title,
-                            subtitle = subtitle,
-                            userName = userPrefs.userName,
-                            showProfileAvatar = currentRoute == Routes.HOME,
-                            onProfileClick = { navController.navigate(Routes.ACCOUNT) }
-                        )
-                    }
                     currentRoute.startsWith(Routes.ADD_TRANSACTION) -> {
                         val txId = navBackStackEntry?.arguments?.getLong("txId") ?: -1L
                         val existingTx = transactions.firstOrNull { it.id == txId }
@@ -218,7 +259,10 @@ fun FinanceTrackerApp(
                                         placeholder = "Add an expense…",
                                         actionContentDescription = "Add transaction",
                                         onClick = {
-                                            navController.navigate("${Routes.ADD_TRANSACTION}?txId=-1&defaultType=EXPENSE")
+                                            txSheetRequest = TransactionSheetRequest(
+                                                txId = -1L,
+                                                defaultType = TransactionType.EXPENSE
+                                            )
                                         },
                                         modifier = Modifier.testTag("main_fab")
                                     )
@@ -227,6 +271,12 @@ fun FinanceTrackerApp(
                         }
                         FinanceBottomBar(
                             currentRoute = currentRoute,
+                            containerColor = if (isAmbientRoute) Color.Transparent else colors.surface,
+                            dividerColor = if (isAmbientRoute) {
+                                colors.ambientCardBorder ?: colors.divider.copy(alpha = 0.55f)
+                            } else {
+                                colors.divider
+                            },
                             onNavigate = { route -> navigateToTab(route) }
                         )
                     }
@@ -242,25 +292,61 @@ fun FinanceTrackerApp(
                     navController = navController,
                     startDestination = Routes.HOME,
                     enterTransition = {
-                        fadeIn(animationSpec = tween(240)) +
-                            slideInHorizontally(animationSpec = tween(240)) { it / 24 }
+                        if (reducedMotion) {
+                            EnterTransition.None
+                        } else {
+                            fadeIn(animationSpec = tween(PocketMotion.TabTransitionMs, easing = PocketMotion.EaseOut)) +
+                                slideInHorizontally(animationSpec = tween(PocketMotion.TabTransitionMs, easing = PocketMotion.EaseOut)) { it / 28 }
+                        }
                     },
-                    exitTransition = { fadeOut(animationSpec = tween(180)) },
-                    popEnterTransition = { fadeIn(animationSpec = tween(220)) },
+                    exitTransition = {
+                        if (reducedMotion) ExitTransition.None else fadeOut(animationSpec = tween(180))
+                    },
+                    popEnterTransition = {
+                        if (reducedMotion) EnterTransition.None else fadeIn(animationSpec = tween(220, easing = PocketMotion.EaseOut))
+                    },
                     popExitTransition = {
-                        fadeOut(animationSpec = tween(180)) +
-                            slideOutHorizontally(animationSpec = tween(180)) { it / 24 }
+                        if (reducedMotion) {
+                            ExitTransition.None
+                        } else {
+                            fadeOut(animationSpec = tween(180)) +
+                                slideOutHorizontally(animationSpec = tween(180, easing = PocketMotion.EaseOut)) { it / 28 }
+                        }
                     }
                 ) {
                     composable(Routes.HOME) {
+                        val reloadCategory = remember(categories) {
+                            categories.firstOrNull {
+                                val l = it.name.lowercase()
+                                l.contains("reload") || l.contains("bill") || l.contains("utilit")
+                            }?.name ?: "Bills"
+                        }
                         HomeScreen(
                             state = homeState,
                             categories = categories,
+                            allTransactions = transactions,
                             onSetBalanceClick = { showSetBalanceDialog = true },
+                            onAddIncomeClick = {
+                                txSheetRequest = TransactionSheetRequest(
+                                    txId = -1L,
+                                    defaultType = TransactionType.INCOME
+                                )
+                            },
+                            onReloadClick = {
+                                txSheetRequest = TransactionSheetRequest(
+                                    txId = -1L,
+                                    defaultType = TransactionType.EXPENSE,
+                                    initialCategory = reloadCategory,
+                                    initialTitle = "Reload"
+                                )
+                            },
                             onViewAllGoalsClick = { navigateToTab(Routes.GOALS) },
                             onSeeAllActivityClick = { navigateToTab(Routes.ACTIVITY) },
                             onTransactionClick = { txId ->
-                                navController.navigate("${Routes.ADD_TRANSACTION}?txId=$txId&defaultType=EXPENSE")
+                                txSheetRequest = TransactionSheetRequest(
+                                    txId = txId,
+                                    defaultType = TransactionType.EXPENSE
+                                )
                             },
                             onInsightClick = { navigateToTab(Routes.INSIGHTS) },
                             onPendingAlertsClick = { navController.navigate(Routes.AUTO_CAPTURE) },
@@ -292,7 +378,10 @@ fun FinanceTrackerApp(
                             onCategoryFilterSelect = viewModel::updateActivityCategoryFilter,
                             onResetFilters = viewModel::resetActivityFilters,
                             onTransactionClick = { txId ->
-                                navController.navigate("${Routes.ADD_TRANSACTION}?txId=$txId&defaultType=EXPENSE")
+                                txSheetRequest = TransactionSheetRequest(
+                                    txId = txId,
+                                    defaultType = TransactionType.EXPENSE
+                                )
                             },
                             onDeleteTransaction = { tx ->
                                 viewModel.deleteTransaction(tx)
@@ -367,6 +456,11 @@ fun FinanceTrackerApp(
                         val existing = transactions.firstOrNull { it.id == txId }
                         val prefilledCaptured = capturedItems.firstOrNull { it.id == capturedId }
 
+                        val monthlyBudgetTotal = when {
+                            homeState.salaryRule.hasSalaryBase -> homeState.salaryRule.needs.targetAmount + homeState.salaryRule.wants.targetAmount
+                            homeState.currentMonthIncome > 0.0 -> homeState.currentMonthIncome
+                            else -> 0.0
+                        }
                         AddTransactionScreen(
                             existingTransaction = existing,
                             initialType = defaultType,
@@ -374,6 +468,9 @@ fun FinanceTrackerApp(
                             categories = categories,
                             txId = txId,
                             prefilledCaptured = prefilledCaptured,
+                            monthlyBudgetSpent = homeState.currentMonthExpense,
+                            monthlyBudgetTotal = monthlyBudgetTotal,
+                            isSheetMode = false,
                             onSave = { entity ->
                                 viewModel.saveTransaction(entity) {
                                     if (capturedId > 0L) {
@@ -505,8 +602,10 @@ fun FinanceTrackerApp(
                                 showToast("Approved $count captured alert${if (count == 1) "" else "s"}")
                             },
                             onEditCaptured = { item ->
-                                navController.navigate(
-                                    "${Routes.ADD_TRANSACTION}?txId=-1&defaultType=${item.type.name}&capturedId=${item.id}"
+                                txSheetRequest = TransactionSheetRequest(
+                                    txId = -1L,
+                                    defaultType = item.type,
+                                    capturedId = item.id
                                 )
                             },
                             onDismiss = { id ->
@@ -547,6 +646,100 @@ fun FinanceTrackerApp(
                         )
                     }
                 }
+            }
+        }
+        }
+
+        CompositionLocalProvider(LocalAmbientSurface provides isAmbientRoute) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                if (isAmbientRoute) {
+                    PocketAmbientBackground(intensity = ambientIntensity) {}
+                }
+                scaffoldContent()
+            }
+        }
+
+        val activeSheet = txSheetRequest
+        if (activeSheet != null) {
+            val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            val existing = transactions.firstOrNull { it.id == activeSheet.txId }
+            val prefilledCaptured = capturedItems.firstOrNull { it.id == activeSheet.capturedId }
+            val monthlyBudgetTotal = when {
+                homeState.salaryRule.hasSalaryBase -> homeState.salaryRule.needs.targetAmount + homeState.salaryRule.wants.targetAmount
+                homeState.currentMonthIncome > 0.0 -> homeState.currentMonthIncome
+                else -> 0.0
+            }
+
+            ModalBottomSheet(
+                onDismissRequest = { txSheetRequest = null },
+                sheetState = sheetState,
+                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                containerColor = colors.surface,
+                scrimColor = colors.scrim,
+                tonalElevation = 0.dp,
+                dragHandle = {
+                    Box(
+                        modifier = Modifier
+                            .padding(top = 12.dp, bottom = 10.dp)
+                            .width(36.dp)
+                            .height(4.dp)
+                            .clip(CircleShape)
+                            .background(colors.divider)
+                    )
+                }
+            ) {
+                AddTransactionScreen(
+                    existingTransaction = existing,
+                    initialType = activeSheet.defaultType,
+                    bankName = userPrefs.bankName,
+                    categories = categories,
+                    txId = activeSheet.txId,
+                    prefilledCaptured = prefilledCaptured,
+                    monthlyBudgetSpent = homeState.currentMonthExpense,
+                    monthlyBudgetTotal = monthlyBudgetTotal,
+                    isSheetMode = true,
+                    initialCategory = activeSheet.initialCategory,
+                    initialTitle = activeSheet.initialTitle,
+                    onSave = { entity ->
+                        viewModel.saveTransaction(entity) {
+                            if (activeSheet.capturedId > 0L) {
+                                viewModel.dismissCaptured(activeSheet.capturedId)
+                            }
+                            txSheetRequest = null
+                            showToast(
+                                when {
+                                    existing != null -> "Transaction updated"
+                                    activeSheet.capturedId > 0L -> "Captured alert approved & saved"
+                                    else -> "Transaction saved"
+                                }
+                            )
+                        }
+                    },
+                    onSaveBnpl = { title, baseAmount, feeAmount, categoryName, provider, timestamp, receiptImageUri, notes ->
+                        viewModel.saveBnplPurchase(
+                            title = title,
+                            baseAmount = baseAmount,
+                            feeAmount = feeAmount,
+                            categoryName = categoryName,
+                            provider = provider,
+                            timestamp = timestamp,
+                            receiptImageUri = receiptImageUri,
+                            notes = notes
+                        ) {
+                            if (activeSheet.capturedId > 0L) {
+                                viewModel.dismissCaptured(activeSheet.capturedId)
+                            }
+                            txSheetRequest = null
+                            showToast("Split into 3 $provider installments")
+                        }
+                    },
+                    onDelete = { entity ->
+                        viewModel.deleteTransaction(entity)
+                        txSheetRequest = null
+                        showToast("Transaction deleted")
+                    },
+                    onCancel = { txSheetRequest = null }
+                )
             }
         }
 

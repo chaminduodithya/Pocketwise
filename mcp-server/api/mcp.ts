@@ -1,29 +1,16 @@
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { timingSafeEqual } from "node:crypto";
-import type { IncomingMessage, ServerResponse } from "node:http";
-import { getConfig } from "../lib/firebase.js";
+import {
+  getProtectedResourceMetadataUrl,
+  sendJson,
+  setSecurityHeaders,
+  type VercelNodeRequest,
+} from "../lib/http.js";
 import { createPocketwiseMcpServer } from "../lib/pocketwise-mcp.js";
+import { authenticateMcpRequest } from "../lib/tokens.js";
 
-type VercelNodeRequest = IncomingMessage & { body?: unknown };
+export default async function handler(req: VercelNodeRequest, res: import("node:http").ServerResponse): Promise<void> {
+  setSecurityHeaders(res);
 
-function sendJson(res: ServerResponse, statusCode: number, body: unknown): void {
-  res.statusCode = statusCode;
-  res.setHeader("Content-Type", "application/json");
-  res.end(JSON.stringify(body));
-}
-
-function isAuthorized(req: IncomingMessage, expectedToken: string): boolean {
-  const header = req.headers.authorization;
-  if (!header || !header.startsWith("Bearer ")) return false;
-
-  const provided = header.slice("Bearer ".length).trim();
-  const providedBuf = Buffer.from(provided, "utf8");
-  const expectedBuf = Buffer.from(expectedToken, "utf8");
-  if (providedBuf.length !== expectedBuf.length) return false;
-  return timingSafeEqual(providedBuf, expectedBuf);
-}
-
-export default async function handler(req: VercelNodeRequest, res: ServerResponse): Promise<void> {
   if (req.method === "OPTIONS") {
     res.statusCode = 204;
     res.setHeader("Allow", "POST, OPTIONS");
@@ -33,25 +20,38 @@ export default async function handler(req: VercelNodeRequest, res: ServerRespons
     return;
   }
 
-  let apiToken: string;
+  let authResult;
   try {
-    apiToken = getConfig().apiToken;
-  } catch (err) {
+    authResult = await authenticateMcpRequest(req);
+  } catch {
     sendJson(res, 500, {
       jsonrpc: "2.0",
-      error: {
-        code: -32603,
-        message: err instanceof Error ? err.message : "Server configuration error.",
-      },
+      error: { code: -32603, message: "Server configuration error." },
       id: null,
     });
     return;
   }
 
-  if (!isAuthorized(req, apiToken)) {
-    sendJson(res, 401, {
+  if (!authResult.ok) {
+    const metadataUrl = getProtectedResourceMetadataUrl(req);
+    const { status, error, message } = authResult.failure;
+    if (status === 401) {
+      res.setHeader(
+        "WWW-Authenticate",
+        `Bearer realm="pocketwise-mcp", resource_metadata="${metadataUrl}", error="${error}"`
+      );
+    } else {
+      res.setHeader(
+        "WWW-Authenticate",
+        `Bearer realm="pocketwise-mcp", resource_metadata="${metadataUrl}", error="insufficient_scope"`
+      );
+    }
+    sendJson(res, status, {
       jsonrpc: "2.0",
-      error: { code: -32001, message: "Unauthorized: valid Bearer token required." },
+      error: {
+        code: status === 401 ? -32001 : -32003,
+        message,
+      },
       id: null,
     });
     return;
@@ -67,7 +67,7 @@ export default async function handler(req: VercelNodeRequest, res: ServerRespons
     return;
   }
 
-  const server = createPocketwiseMcpServer();
+  const server = createPocketwiseMcpServer(authResult.context);
   const transport = new StreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
   });
@@ -80,14 +80,11 @@ export default async function handler(req: VercelNodeRequest, res: ServerRespons
   try {
     await server.connect(transport);
     await transport.handleRequest(req, res, req.body);
-  } catch (err) {
+  } catch {
     if (!res.headersSent) {
       sendJson(res, 500, {
         jsonrpc: "2.0",
-        error: {
-          code: -32603,
-          message: err instanceof Error ? err.message : "Internal MCP server error.",
-        },
+        error: { code: -32603, message: "Internal MCP server error." },
         id: null,
       });
     }

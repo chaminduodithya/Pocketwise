@@ -1,14 +1,26 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { getConfig } from "../lib/firebase.js";
+import { sendJson } from "../lib/http.js";
 
 export default function handler(_req: IncomingMessage, res: ServerResponse): void {
-  res.statusCode = 200;
-  res.setHeader("Content-Type", "application/json");
-  res.end(
-    JSON.stringify({
+  try {
+    const cfg = getConfig();
+    const oauthConfigured = cfg.oauthJwtSecret.length >= 32;
+    const legacyTokenConfigured = Boolean(cfg.apiToken && cfg.allowedUserUid);
+    const webAuthConfigured = cfg.firebaseWebConfig !== null;
+    sendJson(res, 200, {
       status: "ok",
       service: "pocketwise-mcp",
-      transport: "streamable-http",
-      endpoint: "/mcp",
-    })
-  );
+      version: "2.0.0",
+      oauthConfigured,
+      webAuthConfigured,
+      legacyTokenConfigured,
+      timestamp: new Date().toISOString(),
+    });
+  } catch (err) {
+    sendJson(res, 500, {
+      status: "error",
+      error: err instanceof Error ? err.message : "Configuration error.",
+    });
+  }
 }

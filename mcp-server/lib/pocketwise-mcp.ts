@@ -6,7 +6,10 @@ import {
   type Firestore,
 } from "firebase-admin/firestore";
 import { z } from "zod";
+import { checkRateLimit, writeAuditLog } from "./auth-store.js";
 import { getConfig, getPocketwiseDb } from "./firebase.js";
+import type { PocketwiseScope } from "./oauth-config.js";
+import { hasScope, type AuthContext } from "./tokens.js";
 
 function ok(payload: unknown) {
   return {
@@ -62,21 +65,86 @@ async function deleteCollectionInBatches(
   return deleted;
 }
 
-export function createPocketwiseMcpServer(): McpServer {
+async function enforceToolAccess(
+  auth: AuthContext,
+  tool: string,
+  requiredScope: PocketwiseScope,
+  isWrite: boolean
+): Promise<{ allowed: true } | { allowed: false; response: ReturnType<typeof fail> }> {
+  if (!hasScope(auth, requiredScope)) {
+    if (isWrite) {
+      await writeAuditLog({
+        uid: auth.uid,
+        tool,
+        authType: auth.authType,
+        actorId: auth.actorId,
+        clientName: auth.clientName,
+        status: "denied",
+        errorCode: "insufficient_scope",
+      });
+    }
+    return {
+      allowed: false,
+      response: fail(`insufficient_scope: '${tool}' requires '${requiredScope}'.`),
+    };
+  }
+
+  const limit = getConfig().rateLimitPerMinute;
+  const rl = await checkRateLimit({
+    bucketKey: `mcp_user:${auth.uid}`,
+    limit,
+    windowMs: 60_000,
+  });
+  if (!rl.allowed) {
+    if (isWrite) {
+      await writeAuditLog({
+        uid: auth.uid,
+        tool,
+        authType: auth.authType,
+        actorId: auth.actorId,
+        clientName: auth.clientName,
+        status: "denied",
+        errorCode: "rate_limited",
+      });
+    }
+    return {
+      allowed: false,
+      response: fail("Rate limit exceeded. Please wait a minute and try again."),
+    };
+  }
+
+  return { allowed: true };
+}
+
+function rejectUidInjection(extra: unknown): string | null {
+  if (!extra || typeof extra !== "object") return null;
+  const obj = extra as Record<string, unknown>;
+  if ("uid" in obj || "userId" in obj || "user_id" in obj) {
+    return "User identity is derived strictly from your auth token and cannot be passed as an argument.";
+  }
+  return null;
+}
+
+export function createPocketwiseMcpServer(auth: AuthContext): McpServer {
+  const uid = auth.uid;
   const server = new McpServer({
     name: "pocketwise-mcp",
-    version: "1.0.0",
+    version: "2.0.0",
   });
 
   server.tool(
     "get_financial_summary",
-    "Get Pocketwise account balance, current-month income/expenses/savings, 50/30/20 bucket totals, active savings goals count, and pending Koko/Mintpay installments.",
+    "Get Pocketwise account balance, current-month income/expenses/savings, 50/30/20 bucket totals, active savings goals count, and pending Koko/Mintpay installments. Scope: pocketwise:read.",
     {},
-    async () => {
+    async (args) => {
+      const uidErr = rejectUidInjection(args);
+      if (uidErr) return fail(uidErr);
+      const gate = await enforceToolAccess(auth, "get_financial_summary", "pocketwise:read", false);
+      if (!gate.allowed) return gate.response;
+
       try {
         const db = getPocketwiseDb();
-        const { allowedUserUid } = getConfig();
-        const userRef = db.collection("users").doc(allowedUserUid);
+        const userRef = db.collection("users").doc(uid);
 
         const now = new Date();
         const { start, end } = monthRangeMillis(now.getUTCFullYear(), now.getUTCMonth());
@@ -142,28 +210,33 @@ export function createPocketwiseMcpServer(): McpServer {
           pendingInstallmentsCount: pendingInstallments.length,
           pendingInstallmentTotal,
         });
-      } catch (err) {
-        return fail(err instanceof Error ? err.message : "Failed to load financial summary.");
+      } catch {
+        return fail("Failed to load financial summary.");
       }
     }
   );
 
   server.tool(
     "list_transactions",
-    "List recent Pocketwise transactions with optional filters for type (INCOME/EXPENSE), category, or search text.",
+    "List recent Pocketwise transactions with optional filters for type (INCOME/EXPENSE), category, or search text. Scope: pocketwise:read.",
     {
       limit: z.number().int().min(1).max(100).default(20),
       type: z.enum(["ALL", "INCOME", "EXPENSE"]).default("ALL"),
       category: z.string().max(60).optional(),
       search: z.string().max(80).optional(),
     },
-    async ({ limit, type, category, search }) => {
+    async (args) => {
+      const uidErr = rejectUidInjection(args);
+      if (uidErr) return fail(uidErr);
+      const gate = await enforceToolAccess(auth, "list_transactions", "pocketwise:read", false);
+      if (!gate.allowed) return gate.response;
+
+      const { limit, type, category, search } = args;
       try {
         const db = getPocketwiseDb();
-        const { allowedUserUid } = getConfig();
         const snap = await db
           .collection("users")
-          .doc(allowedUserUid)
+          .doc(uid)
           .collection("transactions")
           .orderBy("occurredAtMillis", "desc")
           .limit(Math.min(Math.max(limit * 3, 50), 200))
@@ -200,29 +273,34 @@ export function createPocketwiseMcpServer(): McpServer {
           }));
 
         return ok({ count: items.length, currency: "LKR", transactions: items });
-      } catch (err) {
-        return fail(err instanceof Error ? err.message : "Failed to list transactions.");
+      } catch {
+        return fail("Failed to list transactions.");
       }
     }
   );
 
   server.tool(
     "add_transaction",
-    "Add a new expense or income transaction in LKR to Pocketwise and update bank balance automatically (Cash transactions do not change bank balance).",
+    "Add a new expense or income transaction in LKR to Pocketwise and update bank balance automatically (Cash transactions do not change bank balance). Scope: pocketwise:write.",
     {
       title: z.string().min(1).max(120),
-      amount: z.number().positive().max(1_000_000_000),
+      amount: z.number().finite().positive().max(1_000_000_000),
       type: z.enum(["EXPENSE", "INCOME"]).default("EXPENSE"),
       categoryName: z.string().min(1).max(60).default("Other"),
       paymentMethod: z.string().min(1).max(60).default("Debit Card"),
       notes: z.string().max(1000).default(""),
-      dateIso: z.string().optional(),
+      dateIso: z.string().max(64).optional(),
     },
-    async ({ title, amount, type, categoryName, paymentMethod, notes, dateIso }) => {
+    async (args) => {
+      const uidErr = rejectUidInjection(args);
+      if (uidErr) return fail(uidErr);
+      const gate = await enforceToolAccess(auth, "add_transaction", "pocketwise:write", true);
+      if (!gate.allowed) return gate.response;
+
+      const { title, amount, type, categoryName, paymentMethod, notes, dateIso } = args;
       try {
         const db = getPocketwiseDb();
-        const { allowedUserUid } = getConfig();
-        const userRef = db.collection("users").doc(allowedUserUid);
+        const userRef = db.collection("users").doc(uid);
         const txId = `tx_${randomUUID()}`;
         const txRef = userRef.collection("transactions").doc(txId);
 
@@ -239,7 +317,7 @@ export function createPocketwiseMcpServer(): McpServer {
         const newBalance = await db.runTransaction(async (txn) => {
           const profileSnap = await txn.get(userRef);
           txn.set(txRef, {
-            userId: allowedUserUid,
+            userId: uid,
             title: title.trim(),
             amount,
             type,
@@ -266,6 +344,15 @@ export function createPocketwiseMcpServer(): McpServer {
           return updatedBalance;
         });
 
+        await writeAuditLog({
+          uid,
+          tool: "add_transaction",
+          authType: auth.authType,
+          actorId: auth.actorId,
+          clientName: auth.clientName,
+          status: "success",
+        });
+
         return ok({
           saved: true,
           id: txId,
@@ -277,23 +364,37 @@ export function createPocketwiseMcpServer(): McpServer {
           dateIso: new Date(occurredAtMillis).toISOString(),
           updatedBankBalance: newBalance,
         });
-      } catch (err) {
-        return fail(err instanceof Error ? err.message : "Failed to save transaction.");
+      } catch {
+        await writeAuditLog({
+          uid,
+          tool: "add_transaction",
+          authType: auth.authType,
+          actorId: auth.actorId,
+          clientName: auth.clientName,
+          status: "error",
+          errorCode: "write_failed",
+        });
+        return fail("Failed to save transaction.");
       }
     }
   );
 
   server.tool(
     "list_goals",
-    "List Pocketwise savings goals with target amount, allocated amount, remaining amount, and purchased status.",
+    "List Pocketwise savings goals with target amount, allocated amount, remaining amount, and purchased status. Scope: pocketwise:read.",
     {
       includePurchased: z.boolean().default(false),
     },
-    async ({ includePurchased }) => {
+    async (args) => {
+      const uidErr = rejectUidInjection(args);
+      if (uidErr) return fail(uidErr);
+      const gate = await enforceToolAccess(auth, "list_goals", "pocketwise:read", false);
+      if (!gate.allowed) return gate.response;
+
+      const { includePurchased } = args;
       try {
         const db = getPocketwiseDb();
-        const { allowedUserUid } = getConfig();
-        const snap = await db.collection("users").doc(allowedUserUid).collection("goals").get();
+        const snap = await db.collection("users").doc(uid).collection("goals").get();
 
         const goals = snap.docs
           .map((doc) => ({ id: doc.id, ...doc.data() }))
@@ -316,23 +417,28 @@ export function createPocketwiseMcpServer(): McpServer {
           });
 
         return ok({ count: goals.length, currency: "LKR", goals });
-      } catch (err) {
-        return fail(err instanceof Error ? err.message : "Failed to list goals.");
+      } catch {
+        return fail("Failed to list goals.");
       }
     }
   );
 
   server.tool(
     "list_installments",
-    "List Koko and Mintpay BNPL installment plans and upcoming due dates.",
+    "List Koko and Mintpay BNPL installment plans and upcoming due dates. Scope: pocketwise:read.",
     {
       pendingOnly: z.boolean().default(true),
     },
-    async ({ pendingOnly }) => {
+    async (args) => {
+      const uidErr = rejectUidInjection(args);
+      if (uidErr) return fail(uidErr);
+      const gate = await enforceToolAccess(auth, "list_installments", "pocketwise:read", false);
+      if (!gate.allowed) return gate.response;
+
+      const { pendingOnly } = args;
       try {
         const db = getPocketwiseDb();
-        const { allowedUserUid } = getConfig();
-        const base = db.collection("users").doc(allowedUserUid).collection("installments");
+        const base = db.collection("users").doc(uid).collection("installments");
         const snap = pendingOnly
           ? await base.where("paid", "==", false).get()
           : await base.get();
@@ -358,23 +464,32 @@ export function createPocketwiseMcpServer(): McpServer {
           }));
 
         return ok({ count: items.length, currency: "LKR", installments: items });
-      } catch (err) {
-        return fail(err instanceof Error ? err.message : "Failed to list installments.");
+      } catch {
+        return fail("Failed to list installments.");
       }
     }
   );
 
   server.tool(
     "mark_installment_paid",
-    "Mark a pending Koko or Mintpay installment as paid, record the linked expense transaction, and update bank balance.",
+    "Mark a pending Koko or Mintpay installment as paid, record the linked expense transaction, and update bank balance. Scope: pocketwise:write.",
     {
-      installmentId: z.string().min(1).max(128),
+      installmentId: z
+        .string()
+        .min(1)
+        .max(128)
+        .regex(/^[a-zA-Z0-9_-]+$/, "Invalid installment ID format"),
     },
-    async ({ installmentId }) => {
+    async (args) => {
+      const uidErr = rejectUidInjection(args);
+      if (uidErr) return fail(uidErr);
+      const gate = await enforceToolAccess(auth, "mark_installment_paid", "pocketwise:write", true);
+      if (!gate.allowed) return gate.response;
+
+      const { installmentId } = args;
       try {
         const db = getPocketwiseDb();
-        const { allowedUserUid } = getConfig();
-        const userRef = db.collection("users").doc(allowedUserUid);
+        const userRef = db.collection("users").doc(uid);
         const instRef = userRef.collection("installments").doc(installmentId);
         const txId = `tx_${randomUUID()}`;
         const txRef = userRef.collection("transactions").doc(txId);
@@ -386,11 +501,11 @@ export function createPocketwiseMcpServer(): McpServer {
             txn.get(userRef),
           ]);
           if (!instSnap.exists) {
-            throw new Error(`Installment '${installmentId}' not found.`);
+            return { notFound: true as const };
           }
           const inst = instSnap.data()!;
           if (inst.paid === true) {
-            throw new Error("That installment is already marked paid.");
+            return { alreadyPaid: true as const };
           }
 
           const amount = typeof inst.amount === "number" ? inst.amount : 0;
@@ -398,7 +513,7 @@ export function createPocketwiseMcpServer(): McpServer {
           const title = `${String(inst.title ?? "Installment")} (${inst.installmentNumber}/${inst.totalInstallments})`;
 
           txn.set(txRef, {
-            userId: allowedUserUid,
+            userId: uid,
             title,
             amount,
             type: "EXPENSE",
@@ -429,30 +544,80 @@ export function createPocketwiseMcpServer(): McpServer {
             });
           }
 
-          return { title, amount, provider, updatedBalance };
+          return { notFound: false as const, alreadyPaid: false as const, title, amount, provider, updatedBalance };
+        });
+
+        if (result.notFound) {
+          await writeAuditLog({
+            uid,
+            tool: "mark_installment_paid",
+            authType: auth.authType,
+            actorId: auth.actorId,
+            clientName: auth.clientName,
+            status: "error",
+            errorCode: "not_found",
+          });
+          return fail("Installment not found.");
+        }
+        if (result.alreadyPaid) {
+          await writeAuditLog({
+            uid,
+            tool: "mark_installment_paid",
+            authType: auth.authType,
+            actorId: auth.actorId,
+            clientName: auth.clientName,
+            status: "error",
+            errorCode: "already_paid",
+          });
+          return fail("That installment is already marked paid.");
+        }
+
+        await writeAuditLog({
+          uid,
+          tool: "mark_installment_paid",
+          authType: auth.authType,
+          actorId: auth.actorId,
+          clientName: auth.clientName,
+          status: "success",
         });
 
         return ok({
           paid: true,
           installmentId,
           transactionId: txId,
-          ...result,
+          title: result.title,
+          amount: result.amount,
+          provider: result.provider,
+          updatedBalance: result.updatedBalance,
         });
-      } catch (err) {
-        return fail(err instanceof Error ? err.message : "Failed to mark installment paid.");
+      } catch {
+        await writeAuditLog({
+          uid,
+          tool: "mark_installment_paid",
+          authType: auth.authType,
+          actorId: auth.actorId,
+          clientName: auth.clientName,
+          status: "error",
+          errorCode: "write_failed",
+        });
+        return fail("Failed to mark installment paid.");
       }
     }
   );
 
   server.tool(
     "list_categories",
-    "List Pocketwise expense/income categories and their 50/30/20 budget buckets (NEEDS, WANTS, SAVINGS).",
+    "List Pocketwise expense/income categories and their 50/30/20 budget buckets (NEEDS, WANTS, SAVINGS). Scope: pocketwise:read.",
     {},
-    async () => {
+    async (args) => {
+      const uidErr = rejectUidInjection(args);
+      if (uidErr) return fail(uidErr);
+      const gate = await enforceToolAccess(auth, "list_categories", "pocketwise:read", false);
+      if (!gate.allowed) return gate.response;
+
       try {
         const db = getPocketwiseDb();
-        const { allowedUserUid } = getConfig();
-        const snap = await db.collection("users").doc(allowedUserUid).collection("categories").get();
+        const snap = await db.collection("users").doc(uid).collection("categories").get();
         const categories = snap.docs.map((doc) => ({
           id: doc.id,
           name: doc.data().name,
@@ -460,15 +625,15 @@ export function createPocketwiseMcpServer(): McpServer {
           defaultCategory: Boolean(doc.data().defaultCategory),
         }));
         return ok({ count: categories.length, categories });
-      } catch (err) {
-        return fail(err instanceof Error ? err.message : "Failed to list categories.");
+      } catch {
+        return fail("Failed to list categories.");
       }
     }
   );
 
   server.tool(
     "delete_transaction",
-    "Delete a single Pocketwise transaction by its document ID and revert its effect on bank balance (Cash transactions do not change bank balance).",
+    "Delete a single Pocketwise transaction by its document ID and revert its effect on bank balance (Cash transactions do not change bank balance). Scope: pocketwise:write.",
     {
       transactionId: z
         .string()
@@ -476,11 +641,16 @@ export function createPocketwiseMcpServer(): McpServer {
         .max(128)
         .regex(/^[a-zA-Z0-9_-]+$/, "Invalid transaction ID format"),
     },
-    async ({ transactionId }) => {
+    async (args) => {
+      const uidErr = rejectUidInjection(args);
+      if (uidErr) return fail(uidErr);
+      const gate = await enforceToolAccess(auth, "delete_transaction", "pocketwise:write", true);
+      if (!gate.allowed) return gate.response;
+
+      const { transactionId } = args;
       try {
         const db = getPocketwiseDb();
-        const { allowedUserUid } = getConfig();
-        const userRef = db.collection("users").doc(allowedUserUid);
+        const userRef = db.collection("users").doc(uid);
         const txRef = userRef.collection("transactions").doc(transactionId);
 
         const result = await db.runTransaction(async (txn) => {
@@ -489,7 +659,7 @@ export function createPocketwiseMcpServer(): McpServer {
             txn.get(userRef),
           ]);
           if (!txSnap.exists) {
-            throw new Error(`Transaction '${transactionId}' not found.`);
+            return { notFound: true as const };
           }
 
           const tx = txSnap.data()!;
@@ -514,23 +684,58 @@ export function createPocketwiseMcpServer(): McpServer {
             });
           }
 
-          return { title, amount, type, paymentMethod, updatedBankBalance: updatedBalance };
+          return { notFound: false as const, title, amount, type, paymentMethod, updatedBankBalance: updatedBalance };
+        });
+
+        if (result.notFound) {
+          await writeAuditLog({
+            uid,
+            tool: "delete_transaction",
+            authType: auth.authType,
+            actorId: auth.actorId,
+            clientName: auth.clientName,
+            status: "error",
+            errorCode: "not_found",
+          });
+          return fail("Transaction not found.");
+        }
+
+        await writeAuditLog({
+          uid,
+          tool: "delete_transaction",
+          authType: auth.authType,
+          actorId: auth.actorId,
+          clientName: auth.clientName,
+          status: "success",
         });
 
         return ok({
           deleted: true,
           transactionId,
-          ...result,
+          title: result.title,
+          amount: result.amount,
+          type: result.type,
+          paymentMethod: result.paymentMethod,
+          updatedBankBalance: result.updatedBankBalance,
         });
-      } catch (err) {
-        return fail(err instanceof Error ? err.message : "Failed to delete transaction.");
+      } catch {
+        await writeAuditLog({
+          uid,
+          tool: "delete_transaction",
+          authType: auth.authType,
+          actorId: auth.actorId,
+          clientName: auth.clientName,
+          status: "error",
+          errorCode: "write_failed",
+        });
+        return fail("Failed to delete transaction.");
       }
     }
   );
 
   server.tool(
     "reset_all_data",
-    "Destructively delete ALL transactions, savings goals, and Koko/Mintpay installments in Firestore for the configured user and reset bankBalance and monthlySalaryBudget to 0. Requires confirm=true.",
+    "Destructively delete ALL transactions, savings goals, and Koko/Mintpay installments in Firestore for the signed-in user and reset bankBalance and monthlySalaryBudget to 0. Requires scope pocketwise:danger AND confirm=true.",
     {
       confirm: z
         .boolean()
@@ -538,8 +743,22 @@ export function createPocketwiseMcpServer(): McpServer {
           "Must be true to permanently delete all transactions, goals, and installments and reset balances to 0."
         ),
     },
-    async ({ confirm }) => {
-      if (confirm !== true) {
+    async (args) => {
+      const uidErr = rejectUidInjection(args);
+      if (uidErr) return fail(uidErr);
+      const gate = await enforceToolAccess(auth, "reset_all_data", "pocketwise:danger", true);
+      if (!gate.allowed) return gate.response;
+
+      if (args.confirm !== true) {
+        await writeAuditLog({
+          uid,
+          tool: "reset_all_data",
+          authType: auth.authType,
+          actorId: auth.actorId,
+          clientName: auth.clientName,
+          status: "denied",
+          errorCode: "missing_confirm",
+        });
         return fail(
           "Reset cancelled: pass confirm=true to delete all transactions, goals, and installments and reset balances to 0."
         );
@@ -547,8 +766,7 @@ export function createPocketwiseMcpServer(): McpServer {
 
       try {
         const db = getPocketwiseDb();
-        const { allowedUserUid } = getConfig();
-        const userRef = db.collection("users").doc(allowedUserUid);
+        const userRef = db.collection("users").doc(uid);
 
         const [deletedTransactions, deletedGoals, deletedInstallments] = await Promise.all([
           deleteCollectionInBatches(db, userRef.collection("transactions")),
@@ -565,6 +783,15 @@ export function createPocketwiseMcpServer(): McpServer {
           });
         }
 
+        await writeAuditLog({
+          uid,
+          tool: "reset_all_data",
+          authType: auth.authType,
+          actorId: auth.actorId,
+          clientName: auth.clientName,
+          status: "success",
+        });
+
         return ok({
           reset: true,
           currency: "LKR",
@@ -574,22 +801,37 @@ export function createPocketwiseMcpServer(): McpServer {
           bankBalance: 0,
           monthlySalaryBudget: 0,
         });
-      } catch (err) {
-        return fail(err instanceof Error ? err.message : "Failed to reset user data.");
+      } catch {
+        await writeAuditLog({
+          uid,
+          tool: "reset_all_data",
+          authType: auth.authType,
+          actorId: auth.actorId,
+          clientName: auth.clientName,
+          status: "error",
+          errorCode: "reset_failed",
+        });
+        return fail("Failed to reset user data.");
       }
     }
   );
 
   server.tool(
     "update_profile",
-    "Update the configured user's Pocketwise profile document in Firestore (displayName, bankName, bankBalance, monthlySalaryBudget). At least one field is required.",
+    "Update the signed-in user's Pocketwise profile document in Firestore (displayName, bankName, bankBalance, monthlySalaryBudget). At least one field is required. Scope: pocketwise:write.",
     {
       displayName: z.string().trim().min(1).max(60).optional(),
       bankName: z.string().trim().min(1).max(80).optional(),
       bankBalance: z.number().finite().min(0).max(1_000_000_000).optional(),
       monthlySalaryBudget: z.number().finite().min(0).max(1_000_000_000).optional(),
     },
-    async ({ displayName, bankName, bankBalance, monthlySalaryBudget }) => {
+    async (args) => {
+      const uidErr = rejectUidInjection(args);
+      if (uidErr) return fail(uidErr);
+      const gate = await enforceToolAccess(auth, "update_profile", "pocketwise:write", true);
+      if (!gate.allowed) return gate.response;
+
+      const { displayName, bankName, bankBalance, monthlySalaryBudget } = args;
       const updates: Record<string, unknown> = {};
       if (displayName !== undefined) updates.displayName = displayName;
       if (bankName !== undefined) updates.bankName = bankName;
@@ -604,8 +846,7 @@ export function createPocketwiseMcpServer(): McpServer {
 
       try {
         const db = getPocketwiseDb();
-        const { allowedUserUid } = getConfig();
-        const userRef = db.collection("users").doc(allowedUserUid);
+        const userRef = db.collection("users").doc(uid);
 
         const updatedProfile = await db.runTransaction(async (txn) => {
           const snap = await txn.get(userRef);
@@ -640,7 +881,7 @@ export function createPocketwiseMcpServer(): McpServer {
             });
           } else {
             txn.set(userRef, {
-              userId: allowedUserUid,
+              userId: uid,
               ...merged,
               createdAt: FieldValue.serverTimestamp(),
               updatedAt: FieldValue.serverTimestamp(),
@@ -650,19 +891,37 @@ export function createPocketwiseMcpServer(): McpServer {
           return merged;
         });
 
+        await writeAuditLog({
+          uid,
+          tool: "update_profile",
+          authType: auth.authType,
+          actorId: auth.actorId,
+          clientName: auth.clientName,
+          status: "success",
+        });
+
         return ok({
           updated: true,
           profile: updatedProfile,
         });
-      } catch (err) {
-        return fail(err instanceof Error ? err.message : "Failed to update profile.");
+      } catch {
+        await writeAuditLog({
+          uid,
+          tool: "update_profile",
+          authType: auth.authType,
+          actorId: auth.actorId,
+          clientName: auth.clientName,
+          status: "error",
+          errorCode: "write_failed",
+        });
+        return fail("Failed to update profile.");
       }
     }
   );
 
   server.tool(
     "delete_goal",
-    "Delete a single Pocketwise savings goal by its document ID.",
+    "Delete a single Pocketwise savings goal by its document ID. Scope: pocketwise:write.",
     {
       goalId: z
         .string()
@@ -670,33 +929,72 @@ export function createPocketwiseMcpServer(): McpServer {
         .max(128)
         .regex(/^[a-zA-Z0-9_-]+$/, "Invalid goal ID format"),
     },
-    async ({ goalId }) => {
+    async (args) => {
+      const uidErr = rejectUidInjection(args);
+      if (uidErr) return fail(uidErr);
+      const gate = await enforceToolAccess(auth, "delete_goal", "pocketwise:write", true);
+      if (!gate.allowed) return gate.response;
+
+      const { goalId } = args;
       try {
         const db = getPocketwiseDb();
-        const { allowedUserUid } = getConfig();
-        const goalRef = db.collection("users").doc(allowedUserUid).collection("goals").doc(goalId);
+        const goalRef = db.collection("users").doc(uid).collection("goals").doc(goalId);
 
         const result = await db.runTransaction(async (txn) => {
           const snap = await txn.get(goalRef);
           if (!snap.exists) {
-            throw new Error(`Goal '${goalId}' not found.`);
+            return { notFound: true as const };
           }
           const data = snap.data()!;
           txn.delete(goalRef);
           return {
+            notFound: false as const,
             name: typeof data.name === "string" ? data.name : "",
             targetAmount: typeof data.targetAmount === "number" ? data.targetAmount : 0,
             allocatedAmount: typeof data.allocatedAmount === "number" ? data.allocatedAmount : 0,
           };
         });
 
+        if (result.notFound) {
+          await writeAuditLog({
+            uid,
+            tool: "delete_goal",
+            authType: auth.authType,
+            actorId: auth.actorId,
+            clientName: auth.clientName,
+            status: "error",
+            errorCode: "not_found",
+          });
+          return fail("Goal not found.");
+        }
+
+        await writeAuditLog({
+          uid,
+          tool: "delete_goal",
+          authType: auth.authType,
+          actorId: auth.actorId,
+          clientName: auth.clientName,
+          status: "success",
+        });
+
         return ok({
           deleted: true,
           goalId,
-          ...result,
+          name: result.name,
+          targetAmount: result.targetAmount,
+          allocatedAmount: result.allocatedAmount,
         });
-      } catch (err) {
-        return fail(err instanceof Error ? err.message : "Failed to delete goal.");
+      } catch {
+        await writeAuditLog({
+          uid,
+          tool: "delete_goal",
+          authType: auth.authType,
+          actorId: auth.actorId,
+          clientName: auth.clientName,
+          status: "error",
+          errorCode: "write_failed",
+        });
+        return fail("Failed to delete goal.");
       }
     }
   );

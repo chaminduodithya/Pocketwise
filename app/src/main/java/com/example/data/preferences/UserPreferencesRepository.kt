@@ -28,7 +28,8 @@ data class UserPrefs(
     val autoCaptureSms: Boolean = true,
     val autoCaptureBanks: Boolean = true,
     val autoCaptureWallets: Boolean = true,
-    val lastCloudSyncedMillis: Long = 0L
+    val lastCloudSyncedMillis: Long = 0L,
+    val mcpServerUrl: String = ""
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -46,6 +47,7 @@ class UserPreferencesRepository(private val context: Context) {
         val AUTO_CAPTURE_BANKS = booleanPreferencesKey("auto_capture_banks")
         val AUTO_CAPTURE_WALLETS = booleanPreferencesKey("auto_capture_wallets")
         val LAST_CLOUD_SYNCED = longPreferencesKey("last_cloud_synced")
+        val MCP_SERVER_URL = stringPreferencesKey("mcp_server_url")
     }
 
     val userPrefs: Flow<UserPrefs> = context.dataStore.data.map { prefs ->
@@ -63,7 +65,8 @@ class UserPreferencesRepository(private val context: Context) {
             autoCaptureSms = prefs[Keys.AUTO_CAPTURE_SMS] ?: true,
             autoCaptureBanks = prefs[Keys.AUTO_CAPTURE_BANKS] ?: true,
             autoCaptureWallets = prefs[Keys.AUTO_CAPTURE_WALLETS] ?: true,
-            lastCloudSyncedMillis = prefs[Keys.LAST_CLOUD_SYNCED] ?: 0L
+            lastCloudSyncedMillis = prefs[Keys.LAST_CLOUD_SYNCED] ?: 0L,
+            mcpServerUrl = prefs[Keys.MCP_SERVER_URL] ?: ""
         )
     }
 
@@ -158,6 +161,12 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun setLastCloudSyncedMillis(millis: Long) {
         context.dataStore.edit { prefs ->
             prefs[Keys.LAST_CLOUD_SYNCED] = millis
+        }
+    }
+
+    suspend fun setMcpServerUrl(url: String) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.MCP_SERVER_URL] = url.trim().trimEnd('/')
         }
     }
 }

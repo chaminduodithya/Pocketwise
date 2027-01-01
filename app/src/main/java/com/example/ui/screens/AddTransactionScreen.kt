@@ -5,11 +5,25 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -18,7 +32,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -38,9 +54,13 @@ import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CreditCard
 import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Receipt
@@ -48,6 +68,8 @@ import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -67,10 +89,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -86,25 +116,30 @@ import com.example.data.local.CategoryEntity
 import com.example.data.local.TransactionEntity
 import com.example.data.local.TransactionType
 import com.example.ui.components.PocketInputField
+import com.example.ui.components.TransactionNumericKeypad
+import com.example.ui.components.appendKeypadDigit
 import com.example.ui.theme.CategoryTints
-import com.example.ui.theme.PocketCard
 import com.example.ui.theme.PocketInsetDivider
+import com.example.ui.theme.PocketMotion
 import com.example.ui.theme.PocketTheme
 import com.example.ui.theme.PrimaryPillButton
+import com.example.ui.theme.pocketPressScale
+import com.example.ui.theme.rememberReducedMotion
 import com.example.util.BnplCalculator
 import com.example.util.CategoryIcons
 import com.example.util.DateFormatters
 import com.example.util.ImageStorageHelper
 import com.example.util.LkrFormatter
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Calendar
 import java.util.Locale
 
 private val paymentMethodOptions = listOf(
     "Debit Card" to Icons.Outlined.CreditCard,
+    "Cash" to Icons.Outlined.Payments,
     "Koko" to Icons.Outlined.DateRange,
     "Mintpay" to Icons.Outlined.Schedule,
-    "Cash" to Icons.Outlined.Payments,
     "Bank Transfer" to Icons.Outlined.AccountBalance,
     "LANKAQR" to Icons.Outlined.QrCodeScanner,
     "Digital Wallet" to Icons.Outlined.AccountBalanceWallet
@@ -123,6 +158,11 @@ fun AddTransactionScreen(
     modifier: Modifier = Modifier,
     txId: Long = existingTransaction?.id ?: -1L,
     prefilledCaptured: CapturedTransactionEntity? = null,
+    monthlyBudgetSpent: Double = 0.0,
+    monthlyBudgetTotal: Double = 0.0,
+    isSheetMode: Boolean = false,
+    initialCategory: String? = null,
+    initialTitle: String? = null,
     onSaveBnpl: (
         title: String,
         baseAmount: Double,
@@ -135,6 +175,8 @@ fun AddTransactionScreen(
     ) -> Unit = { _, _, _, _, _, _, _, _ -> }
 ) {
     val colors = PocketTheme.colors
+    val reducedMotion = rememberReducedMotion()
+    val focusManager = LocalFocusManager.current
     val isEdit = existingTransaction != null || txId > 0L
 
     var selectedType by rememberSaveable(txId, prefilledCaptured?.id ?: -1L, initialType) {
@@ -155,13 +197,21 @@ fun AddTransactionScreen(
             }
         )
     }
-    var titleText by rememberSaveable(txId, prefilledCaptured?.id ?: -1L) {
-        mutableStateOf(existingTransaction?.title ?: prefilledCaptured?.title ?: "")
+    var titleText by rememberSaveable(txId, prefilledCaptured?.id ?: -1L, initialTitle) {
+        mutableStateOf(existingTransaction?.title ?: prefilledCaptured?.title ?: initialTitle.orEmpty())
     }
-    var selectedCategory by rememberSaveable(txId, prefilledCaptured?.id ?: -1L, initialType) {
+    var notesText by rememberSaveable(txId, prefilledCaptured?.id ?: -1L) {
+        mutableStateOf(
+            existingTransaction?.notes
+                ?: prefilledCaptured?.let { "Auto-captured from ${it.sourceLabel}" }
+                ?: ""
+        )
+    }
+    var selectedCategory by rememberSaveable(txId, prefilledCaptured?.id ?: -1L, initialType, initialCategory) {
         mutableStateOf(
             existingTransaction?.categoryName
                 ?: prefilledCaptured?.suggestedCategory
+                ?: initialCategory
                 ?: if (initialType == TransactionType.INCOME) "Salary" else "Food"
         )
     }
@@ -190,11 +240,33 @@ fun AddTransactionScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var showDatePicker by remember { mutableStateOf(false) }
+    var showCategoryMenu by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var isSavingReceipt by remember { mutableStateOf(false) }
     var isSavingTx by remember { mutableStateOf(false) }
+    var showSavedCheck by remember { mutableStateOf(false) }
     var validationError by remember { mutableStateOf<String?>(null) }
+    var budgetAlertDismissed by rememberSaveable(txId) { mutableStateOf(false) }
+    var useSystemKeyboardForAmount by remember { mutableStateOf(false) }
+    var isTextFieldFocused by remember { mutableStateOf(false) }
     val sessionCreatedUris = rememberSaveable(txId, prefilledCaptured?.id ?: -1L) { arrayListOf<String>() }
+
+    // Subtle micro-bounce when keypad digits update the amount
+    val amountScale = remember { Animatable(1f) }
+    var hasObservedAmount by remember { mutableStateOf(false) }
+    LaunchedEffect(amountText, reducedMotion) {
+        if (!hasObservedAmount) {
+            hasObservedAmount = true
+            return@LaunchedEffect
+        }
+        if (!reducedMotion && amountText.isNotEmpty()) {
+            amountScale.snapTo(1.035f)
+            amountScale.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 150, easing = PocketMotion.EaseOut)
+            )
+        }
+    }
 
     LaunchedEffect(existingTransaction?.id, prefilledCaptured?.id) {
         if (!initializedFromExisting) {
@@ -202,6 +274,7 @@ fun AddTransactionScreen(
                 selectedType = existingTransaction.type.name
                 amountText = String.format(Locale.US, "%.2f", existingTransaction.amount)
                 titleText = existingTransaction.title
+                notesText = existingTransaction.notes
                 selectedCategory = existingTransaction.categoryName
                 selectedPaymentMethod = existingTransaction.paymentMethod
                 selectedTimestamp = existingTransaction.timestamp
@@ -213,6 +286,7 @@ fun AddTransactionScreen(
                 selectedType = prefilledCaptured.type.name
                 amountText = String.format(Locale.US, "%.2f", prefilledCaptured.amount)
                 titleText = prefilledCaptured.title
+                notesText = "Auto-captured from ${prefilledCaptured.sourceLabel}"
                 selectedCategory = prefilledCaptured.suggestedCategory
                 selectedPaymentMethod = prefilledCaptured.paymentMethod
                 selectedTimestamp = prefilledCaptured.timestamp
@@ -278,412 +352,613 @@ fun AddTransactionScreen(
         }
     }
 
+    val parsedAmountForButton = amountText.replace(",", "").trim().toDoubleOrNull() ?: 0.0
+    val isSaveEnabled = parsedAmountForButton > 0.0 && !isSavingReceipt && !isSavingTx
+
+    // Real contextual budget alert (only for expenses when budget > 0 and >= 50% spent)
+    val budgetPercent = remember(monthlyBudgetSpent, monthlyBudgetTotal) {
+        if (monthlyBudgetTotal > 0.0) ((monthlyBudgetSpent / monthlyBudgetTotal) * 100.0).toInt() else 0
+    }
+    val showBudgetAlert = !isIncome && !budgetAlertDismissed && monthlyBudgetTotal > 0.0 && budgetPercent >= 50
+    val isOverBudget = budgetPercent > 100
+
+    val categoryIconKey = remember(categories, selectedCategory) {
+        categories.firstOrNull { it.name.equals(selectedCategory, ignoreCase = true) }?.iconKey ?: selectedCategory
+    }
+    val categoryTint = CategoryTints.forCategory(selectedCategory, colors.isDark)
+
     Box(
         modifier = modifier
-            .fillMaxSize()
-            .background(colors.bg),
-        contentAlignment = Alignment.TopCenter
+            .fillMaxWidth()
+            .widthIn(max = 600.dp)
+            .background(if (isSheetMode) colors.surface else colors.bg)
+            .navigationBarsPadding()
+            .imePadding()
     ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+        // Scrollable top section (segmented control, alert, amount, pills, payment, note, BNPL)
         Column(
             modifier = Modifier
-                .widthIn(max = 600.dp)
-                .fillMaxSize()
-                .navigationBarsPadding()
+                .fillMaxWidth()
+                .weight(1f, fill = false)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                // Two-segment Expense / Income pill toggle at top
-                Surface(
-                    shape = CircleShape,
-                    color = colors.surfaceMuted,
-                    modifier = Modifier.fillMaxWidth()
+            if (isEdit) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
+                    Text(
+                        text = "Edit entry",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.ink
+                    )
+                    IconButton(
+                        onClick = cancelAndCleanup,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "Close",
+                            tint = colors.muted
+                        )
+                    }
+                }
+            }
+
+            // Segmented Expense / Income pill control with sliding ink thumb
+            Surface(
+                shape = CircleShape,
+                color = colors.surfaceMuted,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(4.dp)
+                ) {
+                    val segmentGap = 4.dp
+                    val segmentWidth = (maxWidth - segmentGap) / 2f
+                    val thumbOffset by animateDpAsState(
+                        targetValue = if (isIncome) segmentWidth + segmentGap else 0.dp,
+                        animationSpec = if (reducedMotion) {
+                            tween(0)
+                        } else {
+                            tween(durationMillis = PocketMotion.CrossfadeMs, easing = PocketMotion.EaseOut)
+                        },
+                        label = "tx_type_thumb_offset"
+                    )
+                    // Sliding thumb
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            .offset(x = thumbOffset)
+                            .width(segmentWidth)
+                            .height(48.dp)
+                            .clip(CircleShape)
+                            .background(colors.ink)
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(segmentGap)
                     ) {
                         listOf(
                             TransactionType.EXPENSE to "Expense",
                             TransactionType.INCOME to "Income"
                         ).forEach { (type, label) ->
                             val selected = txType == type
-                            Surface(
-                                onClick = {
-                                    selectedType = type.name
-                                    if (!isEdit) {
-                                        if (type == TransactionType.INCOME && selectedCategory == "Food") {
-                                            selectedCategory = "Salary"
-                                        } else if (type == TransactionType.EXPENSE && selectedCategory == "Salary") {
-                                            selectedCategory = "Food"
-                                        }
-                                    }
-                                },
-                                shape = CircleShape,
-                                color = if (selected) colors.surface else Color.Transparent,
+                            val labelColor by animateColorAsState(
+                                targetValue = if (selected) colors.bg else colors.muted,
+                                animationSpec = if (reducedMotion) tween(0) else tween(PocketMotion.CrossfadeMs, easing = PocketMotion.EaseOut),
+                                label = "tx_type_label_color"
+                            )
+                            val interaction = remember { MutableInteractionSource() }
+                            Box(
+                                contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 48.dp)
+                                    .clip(CircleShape)
+                                    .pocketPressScale(interaction)
+                                    .clickable(
+                                        interactionSource = interaction,
+                                        indication = null
+                                    ) {
+                                        selectedType = type.name
+                                        if (!isEdit) {
+                                            if (type == TransactionType.INCOME && selectedCategory == "Food") {
+                                                selectedCategory = "Salary"
+                                            } else if (type == TransactionType.EXPENSE && selectedCategory == "Salary") {
+                                                selectedCategory = "Food"
+                                            }
+                                        }
+                                    }
                                     .testTag(if (type == TransactionType.INCOME) "toggle_income" else "toggle_expense")
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = when {
-                                            selected && type == TransactionType.INCOME -> colors.positive
-                                            selected -> colors.ink
-                                            else -> colors.muted
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Huge centred Display-size amount card
-                PocketCard(contentPadding = PaddingValues(horizontal = 20.dp, vertical = 26.dp)) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = if (isIncome) "AMOUNT RECEIVED" else "AMOUNT SPENT",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.muted
-                        )
-                        Row(
-                            verticalAlignment = Alignment.Bottom,
-                            horizontalArrangement = Arrangement.Center,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = "LKR",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = colors.muted,
-                                modifier = Modifier.padding(bottom = 6.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Box(
-                                modifier = Modifier.widthIn(min = 90.dp, max = 240.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (amountText.isEmpty()) {
-                                    Text(
-                                        text = "0.00",
-                                        style = MaterialTheme.typography.displayLarge,
-                                        color = colors.faint,
-                                        textAlign = TextAlign.Center
-                                    )
-                                }
-                                BasicTextField(
-                                    value = amountText,
-                                    onValueChange = { input ->
-                                        val cleaned = input.filter { it.isDigit() || it == '.' }
-                                        if (cleaned.count { it == '.' } <= 1) {
-                                            amountText = cleaned
-                                            validationError = null
-                                        }
-                                    },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                    textStyle = MaterialTheme.typography.displayLarge.copy(
-                                        color = if (isIncome) colors.positive else colors.ink,
-                                        textAlign = TextAlign.Center
-                                    ),
-                                    cursorBrush = SolidColor(colors.primary),
-                                    modifier = Modifier.testTag("tx_amount_input")
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = labelColor
                                 )
                             }
                         }
+                    }
+                }
+            }
 
-                        val isCashSelected = selectedPaymentMethod.equals("Cash", ignoreCase = true)
+            // Optional quiet contextual budget alert (real values only, dismissible)
+            AnimatedVisibility(
+                visible = showBudgetAlert,
+                enter = if (reducedMotion) EnterTransition.None else fadeIn(tween(220, easing = PocketMotion.EaseOut)) + expandVertically(tween(240, easing = PocketMotion.EaseOut)),
+                exit = if (reducedMotion) ExitTransition.None else fadeOut(tween(180)) + shrinkVertically(tween(200))
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (isOverBudget) colors.negativeSoft else colors.primarySoft,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("tx_budget_alert_strip")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Info,
+                            contentDescription = null,
+                            tint = if (isOverBudget) colors.negative else colors.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
                         Text(
-                            text = when {
-                                isCashSelected -> "Cash · won't change $bankName balance"
-                                isBnplMode -> "$selectedPaymentMethod · 1/3 deducted today, 2 scheduled"
-                                else -> "$bankName · $selectedPaymentMethod"
+                            text = if (isOverBudget) {
+                                "Over monthly budget ($budgetPercent% spent)"
+                            } else {
+                                "You've spent $budgetPercent% of your monthly budget"
                             },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (isCashSelected || isBnplMode) colors.primary else colors.muted,
-                            textAlign = TextAlign.Center
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                            color = if (isOverBudget) colors.negative else colors.ink,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = { budgetAlertDismissed = true },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("tx_budget_alert_dismiss")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = "Dismiss budget alert",
+                                tint = colors.muted,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Huge centred amount display (live from custom keypad, with system keyboard toggle)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = if (isIncome) "AMOUNT RECEIVED" else "AMOUNT",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.muted
+                )
+                val prefixColor by animateColorAsState(
+                    targetValue = if (isIncome) colors.positive else colors.muted,
+                    animationSpec = if (reducedMotion) tween(0) else tween(PocketMotion.CrossfadeMs, easing = PocketMotion.EaseOut),
+                    label = "tx_amount_prefix_color"
+                )
+                val amountTextColor by animateColorAsState(
+                    targetValue = when {
+                        amountText.isEmpty() -> colors.faint
+                        isIncome -> colors.positive
+                        else -> colors.ink
+                    },
+                    animationSpec = if (reducedMotion) tween(0) else tween(PocketMotion.CrossfadeMs, easing = PocketMotion.EaseOut),
+                    label = "tx_amount_text_color"
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = if (isIncome) "+LKR" else "−LKR",
+                        style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                        color = prefixColor,
+                        modifier = Modifier.padding(end = 6.dp, top = 4.dp)
+                    )
+                    if (useSystemKeyboardForAmount) {
+                        Box(
+                            modifier = Modifier.widthIn(min = 90.dp, max = 230.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (amountText.isEmpty()) {
+                                Text(
+                                    text = "0.00",
+                                    style = MaterialTheme.typography.displayLarge,
+                                    color = colors.faint,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                            BasicTextField(
+                                value = amountText,
+                                onValueChange = { input ->
+                                    val cleaned = input.filter { it.isDigit() || it == '.' }
+                                    if (cleaned.count { it == '.' } <= 1) {
+                                        amountText = cleaned
+                                        validationError = null
+                                    }
+                                },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                textStyle = MaterialTheme.typography.displayLarge.copy(
+                                    color = if (isIncome) colors.positive else colors.ink,
+                                    textAlign = TextAlign.Center
+                                ),
+                                cursorBrush = SolidColor(colors.primary),
+                                modifier = Modifier
+                                    .onFocusChanged { isTextFieldFocused = it.isFocused }
+                                    .testTag("tx_amount_input")
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = amountText.ifEmpty { "0.00" },
+                            style = MaterialTheme.typography.displayLarge,
+                            color = amountTextColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .graphicsLayer {
+                                    scaleX = amountScale.value
+                                    scaleY = amountScale.value
+                                }
+                                .clickable {
+                                    useSystemKeyboardForAmount = true
+                                }
+                                .testTag("tx_amount_input")
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            useSystemKeyboardForAmount = !useSystemKeyboardForAmount
+                            if (!useSystemKeyboardForAmount) {
+                                focusManager.clearFocus()
+                            }
+                        },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("tx_toggle_system_keyboard")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Keyboard,
+                            contentDescription = if (useSystemKeyboardForAmount) "Use numeric keypad" else "Use system keyboard",
+                            tint = if (useSystemKeyboardForAmount) colors.primary else colors.faint,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
 
-                // Category chips
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "CATEGORY",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.muted,
-                        modifier = Modifier.padding(horizontal = 4.dp)
-                    )
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(categories, key = { it.id }) { cat ->
-                            val isSelected = cat.name.equals(selectedCategory, ignoreCase = true)
+                val isCashSelected = selectedPaymentMethod.equals("Cash", ignoreCase = true)
+                Text(
+                    text = when {
+                        isCashSelected -> "Cash · won't change $bankName balance"
+                        isBnplMode -> "$selectedPaymentMethod · 1/3 deducted today, 2 scheduled"
+                        else -> "$bankName · $selectedPaymentMethod"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (isCashSelected || isBnplMode) colors.primary else colors.muted,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            // Side-by-side Category pill + Date pill (Contra layout)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(modifier = Modifier.weight(1f)) {
+                    val catInteraction = remember { MutableInteractionSource() }
+                    Surface(
+                        onClick = {
+                            focusManager.clearFocus()
+                            showCategoryMenu = true
+                        },
+                        interactionSource = catInteraction,
+                        shape = CircleShape,
+                        color = colors.surfaceMuted,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .pocketPressScale(catInteraction)
+                            .testTag("tx_category_pill")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = CategoryIcons.iconFor(categoryIconKey),
+                                contentDescription = null,
+                                tint = categoryTint.second,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = selectedCategory,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = colors.ink,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Icon(
+                                imageVector = Icons.Outlined.ExpandMore,
+                                contentDescription = null,
+                                tint = colors.muted,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = showCategoryMenu,
+                        onDismissRequest = { showCategoryMenu = false },
+                        containerColor = colors.surface
+                    ) {
+                        categories.forEach { cat ->
                             val tint = CategoryTints.forCategory(cat.name, colors.isDark)
-                            Surface(
-                                onClick = { selectedCategory = cat.name },
-                                shape = CircleShape,
-                                color = if (isSelected) colors.ink else colors.surface,
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("tx_cat_chip_${cat.name}")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = cat.name,
+                                        color = if (cat.name.equals(selectedCategory, ignoreCase = true)) {
+                                            colors.primary
+                                        } else {
+                                            colors.ink
+                                        },
+                                        fontWeight = if (cat.name.equals(selectedCategory, ignoreCase = true)) {
+                                            FontWeight.SemiBold
+                                        } else {
+                                            FontWeight.Normal
+                                        }
+                                    )
+                                },
+                                leadingIcon = {
                                     Icon(
                                         imageVector = CategoryIcons.iconFor(cat.iconKey),
                                         contentDescription = null,
-                                        tint = if (isSelected) colors.bg else tint.second,
-                                        modifier = Modifier.size(18.dp)
+                                        tint = tint.second,
+                                        modifier = Modifier.size(20.dp)
                                     )
-                                    Text(
-                                        text = cat.name,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = if (isSelected) colors.bg else colors.ink
-                                    )
-                                }
-                            }
+                                },
+                                onClick = {
+                                    selectedCategory = cat.name
+                                    showCategoryMenu = false
+                                },
+                                modifier = Modifier.testTag("tx_cat_chip_${cat.name}")
+                            )
                         }
                     }
                 }
 
-                // Details card: Description, Date, Receipt
-                PocketCard(contentPadding = PaddingValues(20.dp)) {
-                    PocketInputField(
-                        label = "Description",
-                        value = titleText,
-                        onValueChange = {
-                            titleText = it
-                            validationError = null
-                        },
-                        placeholder = "What was this for?",
-                        inputTestTag = "tx_description_input"
-                    )
-
-                    Spacer(modifier = Modifier.height(16.dp))
-                    PocketInsetDivider(startIndent = 0.dp)
-
+                val dateInteraction = remember { MutableInteractionSource() }
+                Surface(
+                    onClick = {
+                        focusManager.clearFocus()
+                        showDatePicker = true
+                    },
+                    interactionSource = dateInteraction,
+                    shape = CircleShape,
+                    color = colors.surfaceMuted,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .pocketPressScale(dateInteraction)
+                        .testTag("tx_change_date_button")
+                ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 60.dp)
-                            .clickable { showDatePicker = true }
-                            .padding(vertical = 10.dp)
-                            .testTag("tx_change_date_button"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(colors.surfaceMuted),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.CalendarToday,
-                                    contentDescription = null,
-                                    tint = colors.ink,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                            Column {
-                                Text("Date", style = MaterialTheme.typography.bodySmall, color = colors.muted)
-                                Text(
-                                    text = DateFormatters.formatPickerDate(selectedTimestamp),
-                                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
-                                    color = colors.ink
-                                )
-                            }
-                        }
-                        Text("Change", style = MaterialTheme.typography.labelLarge, color = colors.primary)
-                    }
-
-                    PocketInsetDivider(startIndent = 0.dp)
-
-                    // Receipt attachment row
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 60.dp)
-                            .clickable {
-                                photoPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
-                            }
-                            .padding(vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        Icon(
+                            imageVector = Icons.Outlined.CalendarToday,
+                            contentDescription = null,
+                            tint = colors.ink,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = DateFormatters.formatShortDay(selectedTimestamp),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = colors.ink,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
-                        ) {
-                            if (isSavingReceipt) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(22.dp),
-                                    strokeWidth = 2.dp,
-                                    color = colors.primary
-                                )
-                                Text("Saving receipt…", style = MaterialTheme.typography.bodyMedium, color = colors.muted)
-                            } else if (receiptUri != null) {
-                                SubcomposeAsyncImage(
-                                    model = ImageRequest.Builder(context)
-                                        .data(ImageStorageHelper.toCoilModel(receiptUri))
-                                        .crossfade(true)
-                                        .build(),
-                                    contentDescription = "Receipt photo",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .clip(RoundedCornerShape(12.dp)),
-                                    error = {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(44.dp)
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .background(colors.surfaceMuted),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(Icons.Outlined.Receipt, null, tint = colors.muted)
-                                        }
-                                    }
-                                )
-                                Column {
-                                    Text(
-                                        text = "Receipt attached",
-                                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
-                                        color = colors.ink
-                                    )
-                                    Text(
-                                        text = "Tap to replace photo",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = colors.muted
-                                    )
-                                }
-                            } else {
-                                Box(
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(colors.surfaceMuted),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.AddPhotoAlternate,
-                                        contentDescription = null,
-                                        tint = colors.ink,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                                Column {
-                                    Text(
-                                        text = "Receipt photo",
-                                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
-                                        color = colors.ink
-                                    )
-                                    Text(
-                                        text = "Optional · stored privately on device",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = colors.muted
-                                    )
-                                }
-                            }
-                        }
-
-                        if (receiptUri != null && !isSavingReceipt) {
-                            IconButton(
-                                onClick = { receiptUri = null },
-                                modifier = Modifier.size(48.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Delete,
-                                    contentDescription = "Remove receipt",
-                                    tint = colors.negative
-                                )
-                            }
-                        } else if (!isSavingReceipt) {
-                            Text("Add", style = MaterialTheme.typography.labelLarge, color = colors.primary)
-                        }
+                        )
+                        Icon(
+                            imageVector = Icons.Outlined.ExpandMore,
+                            contentDescription = null,
+                            tint = colors.muted,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
+            }
 
-                // Payment method pills
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "PAYMENT METHOD",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.muted,
-                        modifier = Modifier.padding(horizontal = 4.dp)
+            // Payment method pills (keeps all existing methods: Bank/Debit/Cash/Koko/Mintpay/LANKAQR/Wallet)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(paymentMethodOptions) { (methodName, methodIcon) ->
+                    val isSelected = selectedPaymentMethod == methodName
+                    val chipInteraction = remember { MutableInteractionSource() }
+                    val chipBg by animateColorAsState(
+                        targetValue = if (isSelected) colors.ink else colors.surfaceMuted,
+                        animationSpec = if (reducedMotion) tween(0) else tween(PocketMotion.CrossfadeMs, easing = PocketMotion.EaseOut),
+                        label = "tx_pay_chip_bg"
                     )
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(paymentMethodOptions) { (methodName, methodIcon) ->
-                            val isSelected = selectedPaymentMethod == methodName
-                            Surface(
-                                onClick = { selectedPaymentMethod = methodName },
-                                shape = CircleShape,
-                                color = if (isSelected) colors.ink else colors.surface,
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("tx_payment_chip_$methodName")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = methodIcon,
-                                        contentDescription = null,
-                                        tint = if (isSelected) colors.bg else colors.muted,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Text(
-                                        text = methodName,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = if (isSelected) colors.bg else colors.ink
-                                    )
-                                }
-                            }
+                    val chipFg by animateColorAsState(
+                        targetValue = if (isSelected) colors.bg else colors.ink,
+                        animationSpec = if (reducedMotion) tween(0) else tween(PocketMotion.CrossfadeMs, easing = PocketMotion.EaseOut),
+                        label = "tx_pay_chip_fg"
+                    )
+                    Surface(
+                        onClick = { selectedPaymentMethod = methodName },
+                        interactionSource = chipInteraction,
+                        shape = CircleShape,
+                        color = chipBg,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .pocketPressScale(chipInteraction)
+                            .testTag("tx_payment_chip_$methodName")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = methodIcon,
+                                contentDescription = null,
+                                tint = if (isSelected) colors.bg else colors.muted,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = methodName,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = chipFg,
+                                maxLines = 1
+                            )
                         }
                     }
                 }
+            }
 
-                if (isBnplMode) {
-                    val baseAmount = amountText.replace(",", "").trim().toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
-                    val feeAmount = feeText.replace(",", "").trim().toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
-                    val split = remember(baseAmount, feeAmount) {
-                        BnplCalculator.splitIntoThree(baseAmount, feeAmount)
-                    }
-                    val due2 = remember(selectedTimestamp) {
-                        BnplCalculator.dueDatePlusDays(selectedTimestamp, BnplCalculator.DEFAULT_INTERVAL_DAYS)
-                    }
-                    val due3 = remember(selectedTimestamp) {
-                        BnplCalculator.dueDatePlusDays(selectedTimestamp, BnplCalculator.DEFAULT_INTERVAL_DAYS * 2)
-                    }
+            // Title / description + compact receipt attachment pill
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.Bottom
+            ) {
+                PocketInputField(
+                    label = "Note",
+                    value = titleText,
+                    onValueChange = {
+                        titleText = it
+                        validationError = null
+                    },
+                    placeholder = "What was this for?",
+                    optional = true,
+                    inputTestTag = "tx_description_input",
+                    modifier = Modifier
+                        .weight(1f)
+                        .onFocusChanged { isTextFieldFocused = it.hasFocus }
+                )
 
-                    PocketCard(
-                        contentPadding = PaddingValues(20.dp),
-                        modifier = Modifier.testTag("bnpl_preview_card")
+                Surface(
+                    onClick = {
+                        photoPickerLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (receiptUri != null) colors.primarySoft else colors.surfaceMuted,
+                    modifier = Modifier
+                        .height(50.dp)
+                        .widthIn(min = 50.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                        when {
+                            isSavingReceipt -> CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                                color = colors.primary
+                            )
+                            receiptUri != null -> SubcomposeAsyncImage(
+                                model = ImageRequest.Builder(context)
+                                    .data(ImageStorageHelper.toCoilModel(receiptUri))
+                                    .crossfade(true)
+                                    .build(),
+                                contentDescription = "Receipt attached, tap to replace",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(RoundedCornerShape(8.dp)),
+                                error = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Receipt,
+                                        contentDescription = "Receipt attached",
+                                        tint = colors.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            )
+                            else -> Icon(
+                                imageVector = Icons.Outlined.AddPhotoAlternate,
+                                contentDescription = "Attach receipt photo",
+                                tint = colors.muted,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (receiptUri != null && !isSavingReceipt) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Receipt photo attached",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.primary
+                    )
+                    TextButton(
+                        onClick = { receiptUri = null },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Text("Remove", color = colors.negative, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+
+            // BNPL 3×0% split preview (preserved when Koko / Mintpay is selected)
+            if (isBnplMode) {
+                val baseAmount = amountText.replace(",", "").trim().toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+                val feeAmount = feeText.replace(",", "").trim().toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+                val split = remember(baseAmount, feeAmount) {
+                    BnplCalculator.splitIntoThree(baseAmount, feeAmount)
+                }
+                val due2 = remember(selectedTimestamp) {
+                    BnplCalculator.dueDatePlusDays(selectedTimestamp, BnplCalculator.DEFAULT_INTERVAL_DAYS)
+                }
+                val due3 = remember(selectedTimestamp) {
+                    BnplCalculator.dueDatePlusDays(selectedTimestamp, BnplCalculator.DEFAULT_INTERVAL_DAYS * 2)
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = colors.surfaceMuted,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("bnpl_preview_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -692,7 +967,7 @@ fun AddTransactionScreen(
                         ) {
                             Text(
                                 text = "$selectedPaymentMethod split (3 × 0%)",
-                                style = MaterialTheme.typography.titleMedium,
+                                style = MaterialTheme.typography.titleSmall,
                                 color = colors.ink
                             )
                             Text(
@@ -701,11 +976,8 @@ fun AddTransactionScreen(
                                 color = colors.muted
                             )
                         }
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
                         PocketInputField(
-                            label = "Convenience fee / surcharge",
+                            label = "Convenience fee",
                             value = feeText,
                             onValueChange = { input ->
                                 val cleaned = input.filter { it.isDigit() || it == '.' }
@@ -718,103 +990,81 @@ fun AddTransactionScreen(
                             prefix = "LKR",
                             optional = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            inputTestTag = "bnpl_fee_input"
+                            inputTestTag = "bnpl_fee_input",
+                            modifier = Modifier.onFocusChanged { isTextFieldFocused = it.hasFocus }
                         )
-
-                        Spacer(modifier = Modifier.height(14.dp))
                         PocketInsetDivider(startIndent = 0.dp)
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        BnplScheduleRow(
-                            label = "1/3 · Due today",
-                            amount = split.firstInstallment,
-                            highlight = true
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        BnplScheduleRow(
-                            label = "2/3 · ${DateFormatters.formatMuseDay(due2)} (+30 days)",
-                            amount = split.secondInstallment,
-                            highlight = false
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        BnplScheduleRow(
-                            label = "3/3 · ${DateFormatters.formatMuseDay(due3)} (+60 days)",
-                            amount = split.thirdInstallment,
-                            highlight = false
-                        )
-
-                        if (feeAmount > 0.0) {
-                            Spacer(modifier = Modifier.height(10.dp))
-                            PocketInsetDivider(startIndent = 0.dp)
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Total with fee",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.muted
-                                )
-                                Text(
-                                    text = LkrFormatter.format(split.totalAmount),
-                                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                                    color = colors.ink
-                                )
-                            }
-                        }
+                        BnplScheduleRow("1/3 · Due today", split.firstInstallment, highlight = true)
+                        BnplScheduleRow("2/3 · ${DateFormatters.formatMuseDay(due2)}", split.secondInstallment, highlight = false)
+                        BnplScheduleRow("3/3 · ${DateFormatters.formatMuseDay(due3)}", split.thirdInstallment, highlight = false)
                     }
                 }
-
-                if (validationError != null) {
-                    Text(
-                        text = validationError!!,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.negative,
-                        modifier = Modifier.padding(horizontal = 4.dp)
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
             }
 
-            // Pinned bottom action area
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(colors.bg)
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                PrimaryPillButton(
-                    text = when {
-                        isEdit -> "Save entry"
-                        isIncome -> "Save income"
-                        isBnplMode -> "Pay 1/3 & schedule 2"
-                        else -> "Save expense"
-                    },
-                    enabled = !isSavingReceipt && !isSavingTx,
-                    onClick = {
-                        val parsedAmount = amountText.replace(",", "").trim().toDoubleOrNull()
-                        if (parsedAmount == null || parsedAmount <= 0.0) {
-                            validationError = "Enter a valid amount greater than 0."
-                            return@PrimaryPillButton
-                        }
-                        val parsedFee = feeText.replace(",", "").trim().toDoubleOrNull() ?: 0.0
-                        if (parsedFee < 0.0) {
-                            validationError = "Fee cannot be negative."
-                            return@PrimaryPillButton
-                        }
-                        isSavingTx = true
-                        val finalTitle = titleText.trim().ifBlank { selectedCategory }
-                        sessionCreatedUris
-                            .filter { it != receiptUri }
-                            .forEach { ImageStorageHelper.deleteOwnedImage(context, it) }
-                        sessionCreatedUris.clear()
-                        val notesValue = existingTransaction?.notes
-                            ?: prefilledCaptured?.let { "Auto-captured from ${it.sourceLabel}" }
-                            ?: ""
+            if (validationError != null) {
+                Text(
+                    text = validationError!!,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.negative,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+            }
+        }
+
+        // Custom numeric keypad (hidden while typing in Note/Fee or using system keyboard)
+        AnimatedVisibility(
+            visible = !useSystemKeyboardForAmount && !isTextFieldFocused,
+            enter = if (reducedMotion) EnterTransition.None else fadeIn(tween(200, easing = PocketMotion.EaseOut)) + expandVertically(tween(240, easing = PocketMotion.EaseOut)),
+            exit = if (reducedMotion) ExitTransition.None else fadeOut(tween(150)) + shrinkVertically(tween(200))
+        ) {
+            TransactionNumericKeypad(
+                onKeyPress = { key ->
+                    amountText = appendKeypadDigit(amountText, key)
+                    validationError = null
+                },
+                onBackspace = {
+                    if (amountText.isNotEmpty()) {
+                        amountText = amountText.dropLast(1)
+                        validationError = null
+                    }
+                },
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
+            )
+        }
+
+        // Pinned full-width pill Save button (+ destructive Delete text link in Edit mode)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            PrimaryPillButton(
+                text = when {
+                    isEdit -> "Save entry"
+                    isIncome -> "Save income"
+                    isBnplMode -> "Pay 1/3 & schedule 2"
+                    else -> "Save expense"
+                },
+                enabled = isSaveEnabled,
+                onClick = {
+                    val parsedAmount = amountText.replace(",", "").trim().toDoubleOrNull()
+                    if (parsedAmount == null || parsedAmount <= 0.0) {
+                        validationError = "Enter an amount greater than 0."
+                        return@PrimaryPillButton
+                    }
+                    val parsedFee = feeText.replace(",", "").trim().toDoubleOrNull() ?: 0.0
+                    if (parsedFee < 0.0) {
+                        validationError = "Fee cannot be negative."
+                        return@PrimaryPillButton
+                    }
+                    isSavingTx = true
+                    val finalTitle = titleText.trim().ifBlank { selectedCategory }
+                    sessionCreatedUris
+                        .filter { it != receiptUri }
+                        .forEach { ImageStorageHelper.deleteOwnedImage(context, it) }
+                    sessionCreatedUris.clear()
+                    val commitSave: () -> Unit = {
                         if (isBnplMode) {
                             onSaveBnpl(
                                 finalTitle,
@@ -824,7 +1074,7 @@ fun AddTransactionScreen(
                                 selectedPaymentMethod,
                                 selectedTimestamp,
                                 receiptUri,
-                                notesValue
+                                notesText
                             )
                         } else {
                             onSave(
@@ -837,45 +1087,55 @@ fun AddTransactionScreen(
                                     paymentMethod = selectedPaymentMethod,
                                     timestamp = selectedTimestamp,
                                     receiptImageUri = receiptUri,
-                                    notes = notesValue
+                                    notes = notesText
                                 )
                             )
                         }
-                    },
-                    modifier = Modifier.testTag("save_transaction_button")
-                )
+                    }
+                    if (reducedMotion) {
+                        commitSave()
+                    } else {
+                        showSavedCheck = true
+                        scope.launch {
+                            delay(500)
+                            commitSave()
+                        }
+                    }
+                },
+                modifier = Modifier.testTag("save_transaction_button")
+            )
 
-                if (existingTransaction != null) {
-                    TextButton(
-                        onClick = { showDeleteConfirm = true },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("delete_transaction_button")
-                    ) {
-                        Text(
-                            text = "Delete entry",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = colors.negative
-                        )
-                    }
-                } else {
-                    TextButton(
-                        onClick = cancelAndCleanup,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                    ) {
-                        Text(
-                            text = "Cancel",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = colors.muted
-                        )
-                    }
+            if (existingTransaction != null) {
+                TextButton(
+                    onClick = { showDeleteConfirm = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("delete_transaction_button")
+                ) {
+                    Text(
+                        text = "Delete entry",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = colors.negative
+                    )
                 }
             }
         }
-    }
+        } // end content Column
+
+        // Brief calm animated checkmark confirmation drawn on save before dismissing
+        AnimatedVisibility(
+            visible = showSavedCheck,
+            enter = fadeIn(tween(160, easing = PocketMotion.EaseOut)),
+            exit = fadeOut(tween(140)),
+            modifier = Modifier.matchParentSize()
+        ) {
+            SaveCheckmarkOverlay(
+                accentColor = if (isIncome) colors.positive else colors.primary,
+                surfaceColor = (if (isSheetMode) colors.surface else colors.bg).copy(alpha = 0.92f)
+            )
+        }
+    } // end outer Box
 
     if (showDatePicker) {
         PocketwiseDatePickerDialog(
@@ -893,7 +1153,7 @@ fun AddTransactionScreen(
             Surface(
                 shape = RoundedCornerShape(26.dp),
                 color = colors.surface,
-                shadowElevation = 8.dp,
+                shadowElevation = 0.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -1010,7 +1270,7 @@ private fun PocketwiseDatePickerDialog(
         Surface(
             shape = RoundedCornerShape(26.dp),
             color = colors.surface,
-            shadowElevation = 8.dp,
+            shadowElevation = 0.dp,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
@@ -1037,7 +1297,6 @@ private fun PocketwiseDatePickerDialog(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // Quick Today / Yesterday chips
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     QuickDateChip(
                         label = "Today",
@@ -1067,7 +1326,6 @@ private fun PocketwiseDatePickerDialog(
                 PocketInsetDivider(startIndent = 0.dp)
                 Spacer(modifier = Modifier.height(8.dp))
 
-                // Month navigation header
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1086,11 +1344,7 @@ private fun PocketwiseDatePickerDialog(
                             .size(48.dp)
                             .testTag("date_picker_prev_month")
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.ChevronLeft,
-                            contentDescription = "Previous month",
-                            tint = colors.ink
-                        )
+                        Icon(Icons.Outlined.ChevronLeft, contentDescription = "Previous month", tint = colors.ink)
                     }
 
                     Text(
@@ -1112,17 +1366,12 @@ private fun PocketwiseDatePickerDialog(
                             .size(48.dp)
                             .testTag("date_picker_next_month")
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.ChevronRight,
-                            contentDescription = "Next month",
-                            tint = colors.ink
-                        )
+                        Icon(Icons.Outlined.ChevronRight, contentDescription = "Next month", tint = colors.ink)
                     }
                 }
 
                 Spacer(modifier = Modifier.height(4.dp))
 
-                // Weekday headers
                 Row(modifier = Modifier.fillMaxWidth()) {
                     weekdayLabels.forEach { dayLabel ->
                         Box(
@@ -1142,7 +1391,6 @@ private fun PocketwiseDatePickerDialog(
 
                 Spacer(modifier = Modifier.height(4.dp))
 
-                // Calendar grid
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     for (week in 0 until weekCount) {
                         Row(modifier = Modifier.fillMaxWidth()) {
@@ -1175,11 +1423,7 @@ private fun PocketwiseDatePickerDialog(
                                                 .background(if (isSelected) colors.primary else Color.Transparent)
                                                 .then(
                                                     if (!isSelected && isToday) {
-                                                        Modifier.border(
-                                                            width = 1.5.dp,
-                                                            color = colors.primary,
-                                                            shape = CircleShape
-                                                        )
+                                                        Modifier.border(1.5.dp, colors.primary, CircleShape)
                                                     } else {
                                                         Modifier
                                                     }
@@ -1214,7 +1458,6 @@ private fun PocketwiseDatePickerDialog(
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                // Footer actions
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,
@@ -1224,11 +1467,7 @@ private fun PocketwiseDatePickerDialog(
                         onClick = onDismiss,
                         modifier = Modifier.heightIn(min = 48.dp)
                     ) {
-                        Text(
-                            text = "Cancel",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = colors.muted
-                        )
+                        Text("Cancel", style = MaterialTheme.typography.labelLarge, color = colors.muted)
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     Button(
@@ -1261,21 +1500,96 @@ private fun PocketwiseDatePickerDialog(
 }
 
 @Composable
+private fun SaveCheckmarkOverlay(
+    accentColor: Color,
+    surfaceColor: Color
+) {
+    val circleProgress = remember { Animatable(0f) }
+    val checkProgress = remember { Animatable(0f) }
+
+    LaunchedEffect(Unit) {
+        circleProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 180, easing = PocketMotion.EaseOut)
+        )
+        checkProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 260, easing = PocketMotion.EaseOut)
+        )
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(surfaceColor),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(72.dp)
+                    .graphicsLayer {
+                        val s = 0.85f + 0.15f * circleProgress.value
+                        scaleX = s
+                        scaleY = s
+                        alpha = circleProgress.value
+                    }
+                    .clip(CircleShape)
+                    .background(accentColor),
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(modifier = Modifier.size(34.dp)) {
+                    val path = Path().apply {
+                        moveTo(size.width * 0.18f, size.height * 0.52f)
+                        lineTo(size.width * 0.42f, size.height * 0.76f)
+                        lineTo(size.width * 0.84f, size.height * 0.28f)
+                    }
+                    val trimmed = Path()
+                    val measure = PathMeasure().apply { setPath(path, false) }
+                    measure.getSegment(0f, measure.length * checkProgress.value, trimmed, true)
+                    drawPath(
+                        path = trimmed,
+                        color = Color.White,
+                        style = Stroke(
+                            width = 3.5.dp.toPx(),
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round
+                        )
+                    )
+                }
+            }
+            Text(
+                text = "Saved",
+                style = MaterialTheme.typography.titleMedium,
+                color = PocketTheme.colors.ink
+            )
+        }
+    }
+}
+
+@Composable
 private fun QuickDateChip(
     label: String,
     selected: Boolean,
     onClick: () -> Unit
 ) {
     val colors = PocketTheme.colors
+    val interaction = remember { MutableInteractionSource() }
     Surface(
         onClick = onClick,
+        interactionSource = interaction,
         shape = CircleShape,
         color = if (selected) colors.primarySoft else colors.surfaceMuted,
-        modifier = Modifier.heightIn(min = 38.dp)
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .pocketPressScale(interaction)
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
         ) {
             Text(
                 text = label,

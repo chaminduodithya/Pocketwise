@@ -3,10 +3,16 @@ package com.example.ui.screens
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -15,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -44,7 +51,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,9 +73,13 @@ import com.example.data.remote.CloudSyncState
 import com.example.ui.theme.CategoryTints
 import com.example.ui.theme.PocketCard
 import com.example.ui.theme.PocketInsetDivider
+import com.example.ui.theme.PocketMotion
 import com.example.ui.theme.PocketSectionLabel
 import com.example.ui.theme.PocketTheme
 import com.example.ui.theme.ThemeMode
+import com.example.ui.theme.pocketEntrance
+import com.example.ui.theme.pocketPressScale
+import com.example.ui.theme.rememberReducedMotion
 import com.example.util.LkrFormatter
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -92,6 +108,10 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val colors = PocketTheme.colors
+    val reducedMotion = rememberReducedMotion()
+    var entered by remember { mutableStateOf(reducedMotion) }
+    LaunchedEffect(Unit) { entered = true }
+
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -182,8 +202,11 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
             // Money & Budget group
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item(key = "settings_money") {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.pocketEntrance(entered, delayMillis = 0)
+                ) {
                     PocketSectionLabel(text = "Money & budget")
                     PocketCard(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)) {
                         SettingsRow(
@@ -221,14 +244,17 @@ fun SettingsScreen(
             }
 
             // Smart Automation & Categories
-            item {
+            item(key = "settings_automation") {
                 val alertStatus = when {
                     pendingCapturedCount > 0 -> "$pendingCapturedCount to review"
                     userPrefs.autoCaptureEnabled && userPrefs.autoCaptureAutoSave -> "Auto-saving"
                     userPrefs.autoCaptureEnabled -> "Review queue"
                     else -> "Off"
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.pocketEntrance(entered, delayMillis = 50)
+                ) {
                     PocketSectionLabel(text = "Alerts & categories")
                     PocketCard(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)) {
                         SettingsRow(
@@ -254,8 +280,11 @@ fun SettingsScreen(
             }
 
             // Data & Backup group
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item(key = "settings_backup") {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.pocketEntrance(entered, delayMillis = 100)
+                ) {
                     PocketSectionLabel(text = "Data & backup")
                     PocketCard(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)) {
                         SettingsRow(
@@ -314,7 +343,10 @@ fun SettingsScreen(
                 val cloudTint = colors.primarySoft to colors.primary
                 val signOutTint = colors.negativeSoft to colors.negative
 
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.pocketEntrance(entered, delayMillis = 150)
+                ) {
                     PocketSectionLabel(text = "Account & cloud sync")
                     PocketCard(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)) {
                         SettingsRow(
@@ -355,8 +387,11 @@ fun SettingsScreen(
             }
 
             // Appearance group
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item(key = "settings_appearance") {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.pocketEntrance(entered, delayMillis = 200)
+                ) {
                     PocketSectionLabel(text = "Appearance")
                     PocketCard {
                         Text(
@@ -370,47 +405,84 @@ fun SettingsScreen(
                             color = colors.surfaceMuted,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
+                            val options = remember {
                                 listOf(
                                     Triple(ThemeMode.LIGHT, "Light", Icons.Outlined.LightMode),
                                     Triple(ThemeMode.DARK, "Dark", Icons.Outlined.DarkMode),
                                     Triple(ThemeMode.SYSTEM, "System", Icons.Outlined.SettingsBrightness)
-                                ).forEach { (mode, label, icon) ->
-                                    val selected = userPrefs.themeMode == mode
-                                    Surface(
-                                        onClick = { onThemeSelect(mode) },
-                                        shape = CircleShape,
-                                        color = if (selected) colors.surface else Color.Transparent,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 48.dp)
-                                            .testTag("theme_option_${mode.name.lowercase()}")
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.Center,
-                                            modifier = Modifier.padding(horizontal = 8.dp)
+                                )
+                            }
+                            val selectedIndex = options.indexOfFirst { it.first == userPrefs.themeMode }.coerceAtLeast(0)
+                            BoxWithConstraints(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(4.dp)
+                            ) {
+                                val gap = 4.dp
+                                val segWidth = (maxWidth - gap * 2) / 3f
+                                val thumbOffset by animateDpAsState(
+                                    targetValue = (segWidth + gap) * selectedIndex,
+                                    animationSpec = if (reducedMotion) {
+                                        tween(0)
+                                    } else {
+                                        tween(durationMillis = PocketMotion.CrossfadeMs, easing = PocketMotion.EaseOut)
+                                    },
+                                    label = "settings_theme_thumb"
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .offset(x = thumbOffset)
+                                        .width(segWidth)
+                                        .height(48.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.surface)
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(gap)
+                                ) {
+                                    options.forEach { (mode, label, icon) ->
+                                        val selected = userPrefs.themeMode == mode
+                                        val interaction = remember { MutableInteractionSource() }
+                                        val fg by animateColorAsState(
+                                            targetValue = if (selected) colors.ink else colors.muted,
+                                            animationSpec = if (reducedMotion) tween(0) else tween(PocketMotion.CrossfadeMs, easing = PocketMotion.EaseOut),
+                                            label = "settings_theme_fg"
+                                        )
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                                .clip(CircleShape)
+                                                .pocketPressScale(interaction)
+                                                .clickable(
+                                                    interactionSource = interaction,
+                                                    indication = null
+                                                ) { onThemeSelect(mode) }
+                                                .testTag("theme_option_${mode.name.lowercase()}")
                                         ) {
-                                            Icon(
-                                                imageVector = icon,
-                                                contentDescription = null,
-                                                tint = if (selected) colors.ink else colors.muted,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(
-                                                text = label,
-                                                style = MaterialTheme.typography.labelMedium.copy(
-                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                                                ),
-                                                color = if (selected) colors.ink else colors.muted,
-                                                maxLines = 1
-                                            )
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.Center,
+                                                modifier = Modifier.padding(horizontal = 8.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = icon,
+                                                    contentDescription = null,
+                                                    tint = fg,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = label,
+                                                    style = MaterialTheme.typography.labelMedium.copy(
+                                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                                    ),
+                                                    color = fg,
+                                                    maxLines = 1
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -421,8 +493,11 @@ fun SettingsScreen(
             }
 
             // About group
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item(key = "settings_about") {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.pocketEntrance(entered, delayMillis = 250)
+                ) {
                     PocketSectionLabel(text = "About")
                     PocketCard {
                         Row(
@@ -478,11 +553,24 @@ private fun SettingsRow(
     onClick: (() -> Unit)?
 ) {
     val colors = PocketTheme.colors
+    val interaction = remember { MutableInteractionSource() }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 64.dp)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .then(
+                if (onClick != null) {
+                    Modifier
+                        .pocketPressScale(interaction, pressedScale = PocketMotion.CardPressScale)
+                        .clickable(
+                            interactionSource = interaction,
+                            indication = LocalIndication.current,
+                            onClick = onClick
+                        )
+                } else {
+                    Modifier
+                }
+            )
             .then(if (tag != null) Modifier.testTag(tag) else Modifier)
             .padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -529,7 +617,8 @@ private fun SettingsRow(
                     fontWeight = FontWeight.Medium
                 ),
                 color = valueColor,
-                maxLines = 1
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
         if (showChevron) {

@@ -1,9 +1,20 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -38,6 +49,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -60,12 +72,20 @@ import com.example.data.local.CategoryEntity
 import com.example.data.local.TransactionEntity
 import com.example.data.local.TransactionType
 import com.example.ui.theme.AttentionBanner
+import com.example.ui.theme.CategoryBarSegment
 import com.example.ui.theme.CategoryTints
+import com.example.ui.theme.LocalAmbientSurface
 import com.example.ui.theme.PocketCard
 import com.example.ui.theme.PocketInsetDivider
+import com.example.ui.theme.PocketMotion
 import com.example.ui.theme.PocketSectionLabel
 import com.example.ui.theme.PocketTheme
+import com.example.ui.theme.StackedCategoryBar
 import com.example.ui.theme.TransactionRow
+import com.example.ui.theme.pocketEntrance
+import com.example.ui.theme.pocketPressScale
+import com.example.ui.theme.rememberAnimatedDouble
+import com.example.ui.theme.rememberReducedMotion
 import com.example.ui.viewmodel.ActivityFilterState
 import com.example.ui.viewmodel.ActivityTypeFilter
 import com.example.ui.viewmodel.MonthYearKey
@@ -75,7 +95,7 @@ import com.example.util.LkrFormatter
 import java.util.Calendar
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ActivityScreen(
     allTransactions: List<TransactionEntity>,
@@ -94,6 +114,10 @@ fun ActivityScreen(
     modifier: Modifier = Modifier
 ) {
     val colors = PocketTheme.colors
+    val reducedMotion = rememberReducedMotion()
+    var entered by remember { mutableStateOf(reducedMotion) }
+    LaunchedEffect(Unit) { entered = true }
+
     var showMonthMenu by remember { mutableStateOf(false) }
     var showCategoryMenu by remember { mutableStateOf(false) }
 
@@ -121,6 +145,56 @@ fun ActivityScreen(
         monthFiltered.count { it.type == TransactionType.EXPENSE }
     }
 
+    val hasActiveFilter = filterState.typeFilter != ActivityTypeFilter.ALL ||
+        filterState.categoryFilter != null ||
+        filterState.searchQuery.isNotBlank()
+
+    // Base list matched by month + type + search (before category chip) so tapping the
+    // stacked bar legend filters in place while keeping the full breakdown visible.
+    val summarySource = remember(monthFiltered, filterState.typeFilter, filterState.searchQuery) {
+        val isIncomeView = filterState.typeFilter == ActivityTypeFilter.INCOME
+        val query = filterState.searchQuery.trim().lowercase(Locale.US)
+        monthFiltered.filter { tx ->
+            val matchesKind = if (isIncomeView) {
+                tx.type == TransactionType.INCOME
+            } else {
+                tx.type == TransactionType.EXPENSE
+            }
+            val matchesQuery = query.isEmpty() ||
+                tx.title.lowercase(Locale.US).contains(query) ||
+                tx.categoryName.lowercase(Locale.US).contains(query) ||
+                tx.paymentMethod.lowercase(Locale.US).contains(query) ||
+                tx.notes.lowercase(Locale.US).contains(query)
+            matchesKind && matchesQuery
+        }
+    }
+
+    val summaryTotal = remember(summarySource) { summarySource.sumOf { it.amount } }
+    val summarySegments = remember(summarySource, summaryTotal, colors.isDark) {
+        if (summaryTotal <= 0.0) {
+            emptyList()
+        } else {
+            val grouped = summarySource.groupBy { it.categoryName }
+                .map { (name, txs) -> name to txs.sumOf { it.amount } }
+                .sortedByDescending { it.second }
+            val top = grouped.take(5)
+            val rest = grouped.drop(5)
+            val combined = if (rest.isNotEmpty()) {
+                top + ("Others" to rest.sumOf { it.second })
+            } else {
+                top
+            }
+            combined.map { (name, amt) ->
+                CategoryBarSegment(
+                    name = name,
+                    amount = amt,
+                    percentage = ((amt / summaryTotal) * 100.0).toFloat(),
+                    color = CategoryTints.chartColorFor(name, colors.isDark)
+                )
+            }
+        }
+    }
+
     val filteredTransactions = remember(monthFiltered, filterState) {
         monthFiltered.filter { tx ->
             val matchesType = when (filterState.typeFilter) {
@@ -146,40 +220,54 @@ fun ActivityScreen(
         }
     }
 
+    val isIncomeSummary = filterState.typeFilter == ActivityTypeFilter.INCOME
+
+    val isAmbient = LocalAmbientSurface.current
+    val pillBorder = if (isAmbient && colors.ambientCardBorder != null) {
+        BorderStroke(0.75.dp, colors.ambientCardBorder)
+    } else {
+        null
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(colors.bg),
+            .background(if (isAmbient) Color.Transparent else colors.bg),
         contentAlignment = Alignment.TopCenter
     ) {
         LazyColumn(
             modifier = Modifier
                 .widthIn(max = 600.dp)
                 .fillMaxSize(),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 104.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             if (pendingCapturedCount > 0) {
-                item {
+                item(key = "activity_pending_banner") {
                     AttentionBanner(
-                        text = "$pendingCapturedCount auto-captured alert${if (pendingCapturedCount == 1) "" else "s"} waiting",
+                        text = "$pendingCapturedCount bank alert${if (pendingCapturedCount == 1) "" else "s"} ready for review",
                         buttonLabel = "Review",
                         onButtonClick = onPendingAlertsClick,
-                        modifier = Modifier.testTag("activity_pending_alerts_banner")
+                        modifier = Modifier
+                            .pocketEntrance(entered, delayMillis = 0)
+                            .testTag("activity_pending_alerts_banner")
                     )
                 }
             }
 
-            // Borderless pill search bar + compact month switcher
-            item {
+            // Quiet search bar + month switcher pill
+            item(key = "activity_search_row") {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .pocketEntrance(entered, delayMillis = 40),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(
                         shape = CircleShape,
                         color = colors.surfaceMuted,
+                        border = pillBorder,
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
@@ -203,7 +291,7 @@ fun ActivityScreen(
                             ) {
                                 if (filterState.searchQuery.isEmpty()) {
                                     Text(
-                                        text = "Find a transaction…",
+                                        text = "Search transactions…",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = colors.muted,
                                         maxLines = 1,
@@ -240,12 +328,16 @@ fun ActivityScreen(
                     }
 
                     Box {
+                        val monthInteraction = remember { MutableInteractionSource() }
                         Surface(
                             onClick = { showMonthMenu = true },
+                            interactionSource = monthInteraction,
                             shape = CircleShape,
                             color = colors.surface,
+                            border = pillBorder,
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
+                                .pocketPressScale(monthInteraction)
                                 .testTag("activity_month_selector")
                         ) {
                             Row(
@@ -259,11 +351,32 @@ fun ActivityScreen(
                                     tint = colors.ink,
                                     modifier = Modifier.size(18.dp)
                                 )
-                                Text(
-                                    text = filterState.selectedMonth?.shortMonth() ?: "All",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = colors.ink
-                                )
+                                AnimatedContent(
+                                    targetState = filterState.selectedMonth,
+                                    transitionSpec = {
+                                        if (reducedMotion) {
+                                            fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                                        } else {
+                                            val target = targetState
+                                            val initial = initialState
+                                            val dir = when {
+                                                target == null || initial == null -> 1
+                                                target.year != initial.year -> if (target.year > initial.year) 1 else -1
+                                                else -> if (target.monthZeroBased >= initial.monthZeroBased) 1 else -1
+                                            }
+                                            (slideInHorizontally(tween(220, easing = PocketMotion.EaseOut)) { it * dir / 2 } + fadeIn(tween(200))) togetherWith
+                                                (slideOutHorizontally(tween(180)) { -it * dir / 2 } + fadeOut(tween(160)))
+                                        }
+                                    },
+                                    label = "activity_month_label"
+                                ) { month ->
+                                    Text(
+                                        text = month?.shortMonth() ?: "All",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = colors.ink,
+                                        maxLines = 1
+                                    )
+                                }
                                 Icon(
                                     imageVector = Icons.Outlined.ExpandMore,
                                     contentDescription = null,
@@ -275,10 +388,11 @@ fun ActivityScreen(
 
                         DropdownMenu(
                             expanded = showMonthMenu,
-                            onDismissRequest = { showMonthMenu = false }
+                            onDismissRequest = { showMonthMenu = false },
+                            containerColor = colors.surface
                         ) {
                             DropdownMenuItem(
-                                text = { Text("All months") },
+                                text = { Text("All months", color = colors.ink) },
                                 onClick = {
                                     onMonthSelect(null)
                                     showMonthMenu = false
@@ -286,7 +400,7 @@ fun ActivityScreen(
                             )
                             availableMonths.forEach { monthKey ->
                                 DropdownMenuItem(
-                                    text = { Text(monthKey.label()) },
+                                    text = { Text(monthKey.label(), color = colors.ink) },
                                     onClick = {
                                         onMonthSelect(monthKey)
                                         showMonthMenu = false
@@ -298,11 +412,14 @@ fun ActivityScreen(
                 }
             }
 
-            // Muse-style filter chips: selected = ink fill + white/bg text; unselected = surface + muted text
-            item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Filter chips: solid ink selected, quiet surface unselected
+            item(key = "activity_filters_row") {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.pocketEntrance(entered, delayMillis = 90)
+                ) {
                     item {
-                        MuseFilterChip(
+                        ActivityFilterChip(
                             label = "All · ${monthFiltered.size}",
                             selected = filterState.typeFilter == ActivityTypeFilter.ALL &&
                                 filterState.categoryFilter == null,
@@ -314,21 +431,8 @@ fun ActivityScreen(
                         )
                     }
                     item {
-                        val isSelected = filterState.typeFilter == ActivityTypeFilter.EXPENSE
-                        MuseFilterChip(
-                            label = "Expenses · $expenseCount",
-                            selected = isSelected,
-                            onClick = {
-                                onTypeFilterSelect(
-                                    if (isSelected) ActivityTypeFilter.ALL else ActivityTypeFilter.EXPENSE
-                                )
-                            },
-                            modifier = Modifier.testTag("filter_chip_expense")
-                        )
-                    }
-                    item {
                         val isSelected = filterState.typeFilter == ActivityTypeFilter.INCOME
-                        MuseFilterChip(
+                        ActivityFilterChip(
                             label = "Income · $incomeCount",
                             selected = isSelected,
                             onClick = {
@@ -340,9 +444,22 @@ fun ActivityScreen(
                         )
                     }
                     item {
+                        val isSelected = filterState.typeFilter == ActivityTypeFilter.EXPENSE
+                        ActivityFilterChip(
+                            label = "Expense · $expenseCount",
+                            selected = isSelected,
+                            onClick = {
+                                onTypeFilterSelect(
+                                    if (isSelected) ActivityTypeFilter.ALL else ActivityTypeFilter.EXPENSE
+                                )
+                            },
+                            modifier = Modifier.testTag("filter_chip_expense")
+                        )
+                    }
+                    item {
                         val hasCat = filterState.categoryFilter != null
                         Box {
-                            MuseFilterChip(
+                            ActivityFilterChip(
                                 label = filterState.categoryFilter ?: "Category",
                                 selected = hasCat,
                                 onClick = { showCategoryMenu = true },
@@ -352,10 +469,11 @@ fun ActivityScreen(
 
                             DropdownMenu(
                                 expanded = showCategoryMenu,
-                                onDismissRequest = { showCategoryMenu = false }
+                                onDismissRequest = { showCategoryMenu = false },
+                                containerColor = colors.surface
                             ) {
                                 DropdownMenuItem(
-                                    text = { Text("All categories") },
+                                    text = { Text("All categories", color = colors.ink) },
                                     onClick = {
                                         onCategoryFilterSelect(null)
                                         showCategoryMenu = false
@@ -363,7 +481,7 @@ fun ActivityScreen(
                                 )
                                 categories.forEach { cat ->
                                     DropdownMenuItem(
-                                        text = { Text(cat.name) },
+                                        text = { Text(cat.name, color = colors.ink) },
                                         onClick = {
                                             onCategoryFilterSelect(cat.name)
                                             showCategoryMenu = false
@@ -376,53 +494,150 @@ fun ActivityScreen(
                 }
             }
 
-            if (filteredTransactions.isEmpty()) {
-                item {
+            // Total spend / income summary card with interactive stacked category bar
+            if (summarySegments.isNotEmpty()) {
+                item(key = "activity_summary_card") {
                     PocketCard(
-                        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 32.dp)
+                        modifier = Modifier
+                            .pocketEntrance(entered, delayMillis = 140)
+                            .testTag("activity_summary_card")
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (isIncomeSummary) "TOTAL INCOME" else "TOTAL SPEND",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.muted
+                            )
+                            if (filterState.categoryFilter != null) {
+                                TextButton(
+                                    onClick = { onCategoryFilterSelect(null) },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Text(
+                                        text = "Show all",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = colors.primary
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(4.dp))
+
+                        val displayTotal = if (filterState.categoryFilter != null) {
+                            summarySource
+                                .filter { it.categoryName.equals(filterState.categoryFilter, ignoreCase = true) }
+                                .sumOf { it.amount }
+                        } else {
+                            summaryTotal
+                        }
+                        val animatedTotal = rememberAnimatedDouble(
+                            targetValue = displayTotal,
+                            startFromZero = false
+                        )
+
+                        Text(
+                            text = if (isIncomeSummary) {
+                                LkrFormatter.formatMuseSigned(animatedTotal, isIncome = true)
+                            } else {
+                                LkrFormatter.format(animatedTotal)
+                            },
+                            style = MaterialTheme.typography.headlineLarge,
+                            color = if (isIncomeSummary) colors.positive else colors.ink,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        StackedCategoryBar(
+                            segments = summarySegments,
+                            selectedName = filterState.categoryFilter,
+                            valueFormatter = { LkrFormatter.format(it) },
+                            onSegmentClick = { clickedName ->
+                                if (clickedName != "Others") {
+                                    val next = if (clickedName.equals(filterState.categoryFilter, ignoreCase = true)) {
+                                        null
+                                    } else {
+                                        clickedName
+                                    }
+                                    onCategoryFilterSelect(next)
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+
+            // Empty state or date-grouped transactions
+            if (filteredTransactions.isEmpty()) {
+                item(key = "activity_empty_state") {
+                    PocketCard(
+                        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 28.dp),
+                        modifier = Modifier.pocketEntrance(entered, delayMillis = 180)
                     ) {
                         Column(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Text(
-                                text = "No transactions found.",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = colors.ink,
-                                textAlign = TextAlign.Center
-                            )
-                            Text(
-                                text = "Try adjusting your filters or tap the bar below to add an entry.",
-                                style = MaterialTheme.typography.bodySmall,
+                                text = if (hasActiveFilter) {
+                                    "No transactions match your current filters."
+                                } else {
+                                    "No transactions recorded for this period yet."
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
                                 color = colors.muted,
                                 textAlign = TextAlign.Center
                             )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Button(
-                                onClick = onResetFilters,
-                                shape = CircleShape,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = colors.surfaceMuted,
-                                    contentColor = colors.ink
-                                ),
-                                elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("reset_filters_button")
-                            ) {
-                                Text("Reset filters", style = MaterialTheme.typography.labelLarge)
+                            if (hasActiveFilter) {
+                                val resetInteraction = remember { MutableInteractionSource() }
+                                Button(
+                                    onClick = onResetFilters,
+                                    interactionSource = resetInteraction,
+                                    shape = CircleShape,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = colors.surfaceMuted,
+                                        contentColor = colors.ink
+                                    ),
+                                    elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .pocketPressScale(resetInteraction)
+                                        .testTag("reset_filters_button")
+                                ) {
+                                    Text("Reset filters", style = MaterialTheme.typography.labelLarge)
+                                }
                             }
                         }
                     }
                 }
             } else {
-                groupedByDay.forEach { (dayHeader, dayTransactions) ->
+                groupedByDay.entries.forEachIndexed { groupIdx, (dayHeader, dayTransactions) ->
                     val dayNet = dayTransactions.sumOf {
                         if (it.type == TransactionType.INCOME) it.amount else -it.amount
                     }
                     item(key = "day_card_$dayHeader") {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .then(
+                                    if (reducedMotion) Modifier else Modifier.animateItem(
+                                        fadeInSpec = tween(260, easing = PocketMotion.EaseOut),
+                                        fadeOutSpec = tween(180),
+                                        placementSpec = tween(260, easing = PocketMotion.EaseOut)
+                                    )
+                                )
+                                .pocketEntrance(
+                                    visible = entered,
+                                    delayMillis = 190 + (groupIdx.coerceAtMost(5) * PocketMotion.StaggerMs)
+                                )
+                        ) {
                             PocketSectionLabel(
                                 text = dayHeader,
                                 trailing = {
@@ -462,7 +677,7 @@ fun ActivityScreen(
 }
 
 @Composable
-private fun MuseFilterChip(
+private fun ActivityFilterChip(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
@@ -470,13 +685,33 @@ private fun MuseFilterChip(
     trailingChevron: Boolean = false
 ) {
     val colors = PocketTheme.colors
-    val bg = if (selected) colors.ink else colors.surface
-    val fg = if (selected) colors.bg else colors.muted
+    val reducedMotion = rememberReducedMotion()
+    val interaction = remember { MutableInteractionSource() }
+    val colorSpec = if (reducedMotion) tween<Color>(0) else tween(PocketMotion.CrossfadeMs, easing = PocketMotion.EaseOut)
+    val bg by animateColorAsState(
+        targetValue = if (selected) colors.ink else colors.surface,
+        animationSpec = colorSpec,
+        label = "activity_chip_bg"
+    )
+    val fg by animateColorAsState(
+        targetValue = if (selected) colors.bg else colors.muted,
+        animationSpec = colorSpec,
+        label = "activity_chip_fg"
+    )
+    val chipBorder = if (!selected && LocalAmbientSurface.current && colors.ambientCardBorder != null) {
+        BorderStroke(0.75.dp, colors.ambientCardBorder)
+    } else {
+        null
+    }
     Surface(
         onClick = onClick,
+        interactionSource = interaction,
         shape = CircleShape,
         color = bg,
-        modifier = modifier.heightIn(min = 48.dp)
+        border = chipBorder,
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .pocketPressScale(interaction)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
