@@ -1,8 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item
-        android:width="66dp"
-        android:height="66dp"
-        android:drawable="@drawable/app_icon_foreground_1795415301635"
-        android:gravity="center" />
-</layer-list>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Centered inside 66dp adaptive-icon safe zone (wallet bounds approx x:30.7..77.3, y:36.5..71.5) -->
+    <group
+        android:scaleX="2.65"
+        android:scaleY="2.65"
+        android:translateX="22.2"
+        android:translateY="21.67">
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M6.2,5.6L17.8,5.6Q20.8,5.6 20.8,8.6L20.8,15.8Q20.8,18.8 17.8,18.8L6.2,18.8Q3.2,18.8 3.2,15.8L3.2,8.6Q3.2,5.6 6.2,5.6Z"
+            android:strokeWidth="1.65"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M20.8,10.0L16.3,10.0Q14.1,10.0 14.1,12.2Q14.1,14.4 16.3,14.4L20.8,14.4"
+            android:strokeWidth="1.65"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M17.5,11.3A0.9,0.9 0,1 1,17.499 11.3Z" />
+    </group>
+</vector>

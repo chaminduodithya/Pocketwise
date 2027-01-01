@@ -1,7 +1,10 @@
 package com.example.ui.components
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -9,6 +12,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -17,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -25,19 +30,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.annotation.DrawableRes
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.rounded.Flag
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.PieChart
-import androidx.compose.material.icons.rounded.ReceiptLong
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.outlined.Flag
-import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Notifications
-import androidx.compose.material.icons.outlined.PieChart
-import androidx.compose.material.icons.outlined.ReceiptLong
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -48,7 +44,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -61,6 +59,11 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.VisualTransformation
@@ -68,6 +71,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.example.R
+import com.example.ui.theme.PocketMotion
 import com.example.ui.theme.pocketPressScale
 import com.example.ui.theme.rememberReducedMotion
 import com.example.ui.theme.PocketTheme
@@ -77,16 +82,16 @@ import java.util.Locale
 data class BottomNavItem(
     val route: String,
     val label: String,
-    val selectedIcon: ImageVector,
-    val unselectedIcon: ImageVector
+    @DrawableRes val selectedIconRes: Int,
+    @DrawableRes val unselectedIconRes: Int
 )
 
 val bottomNavItems = listOf(
-    BottomNavItem("home", "Home", Icons.Rounded.Home, Icons.Outlined.Home),
-    BottomNavItem("activity", "Activity", Icons.Rounded.ReceiptLong, Icons.Outlined.ReceiptLong),
-    BottomNavItem("goals", "Goals", Icons.Rounded.Flag, Icons.Outlined.Flag),
-    BottomNavItem("insights", "Insights", Icons.Rounded.PieChart, Icons.Outlined.PieChart),
-    BottomNavItem("settings", "Settings", Icons.Rounded.Settings, Icons.Outlined.Settings)
+    BottomNavItem("home", "Home", R.drawable.ic_nav_home_filled, R.drawable.ic_nav_home_outlined),
+    BottomNavItem("activity", "Activity", R.drawable.ic_nav_activity_filled, R.drawable.ic_nav_activity_outlined),
+    BottomNavItem("goals", "Goals", R.drawable.ic_nav_goals_filled, R.drawable.ic_nav_goals_outlined),
+    BottomNavItem("insights", "Insights", R.drawable.ic_nav_insights_filled, R.drawable.ic_nav_insights_outlined),
+    BottomNavItem("settings", "Settings", R.drawable.ic_nav_settings_filled, R.drawable.ic_nav_settings_outlined)
 )
 
 @Composable
@@ -288,8 +293,8 @@ fun FinanceStackTopBar(
 }
 
 /**
- * Flat white Muse-style 5-tab bottom bar. No indicator pill behind the icon:
- * primary colour marks selection; faint marks inactive.
+ * Calm 5-tab bottom navigation bar with outlined -> filled Material icons
+ * and a softly sliding, non-bouncy pill indicator behind the selected icon.
  */
 @Composable
 fun FinanceBottomBar(
@@ -299,6 +304,33 @@ fun FinanceBottomBar(
     onNavigate: (String) -> Unit
 ) {
     val colors = PocketTheme.colors
+    val reducedMotion = rememberReducedMotion()
+    val selectedIndex = remember(currentRoute) {
+        bottomNavItems.indexOfFirst { it.route == currentRoute }.coerceAtLeast(0)
+    }
+    val indicatorColor = if (colors.isDark) {
+        colors.primary.copy(alpha = 0.18f)
+    } else {
+        colors.primarySoft
+    }
+    val indicatorScale = remember { Animatable(1f) }
+    var lastSelectedIndex by remember { mutableIntStateOf(selectedIndex) }
+
+    LaunchedEffect(selectedIndex, reducedMotion) {
+        if (selectedIndex != lastSelectedIndex) {
+            lastSelectedIndex = selectedIndex
+            if (reducedMotion) {
+                indicatorScale.snapTo(1f)
+            } else {
+                indicatorScale.snapTo(0.88f)
+                indicatorScale.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 270, easing = PocketMotion.EaseOut)
+                )
+            }
+        }
+    }
+
     Surface(
         color = containerColor,
         shadowElevation = 0.dp
@@ -308,69 +340,134 @@ fun FinanceBottomBar(
                 thickness = 1.dp,
                 color = dividerColor
             )
-            Row(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .height(68.dp)
-                    .padding(horizontal = 4.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
+                    .heightIn(min = 72.dp)
+                    .padding(horizontal = 4.dp)
             ) {
-            bottomNavItems.forEach { item ->
-                val selected = currentRoute == item.route
-                val tint = if (selected) colors.primary else colors.faint
-                val reducedMotion = rememberReducedMotion()
-                val tabInteraction = remember { MutableInteractionSource() }
-                val iconScale by animateFloatAsState(
-                    targetValue = if (selected) 1.08f else 0.96f,
-                    animationSpec = if (reducedMotion) {
-                        tween(0)
-                    } else {
-                        spring(dampingRatio = 0.58f, stiffness = 420f)
-                    },
-                    label = "nav_icon_scale_${item.route}"
+                val tabWidth = maxWidth / bottomNavItems.size
+                val pillWidth = minOf(56.dp, (tabWidth - 8.dp).coerceAtLeast(36.dp))
+                val indicatorOffsetX by animateDpAsState(
+                    targetValue = tabWidth * selectedIndex + (tabWidth - pillWidth) / 2,
+                    animationSpec = tween(
+                        durationMillis = if (reducedMotion) 0 else 270,
+                        easing = PocketMotion.EaseOut
+                    ),
+                    label = "nav_pill_offset_x"
                 )
-                Column(
+
+                // Shared sliding soft blue pill aligned with the 32dp icon slot at top = 10dp
+                Box(
                     modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .pocketPressScale(tabInteraction, pressedScale = 0.94f)
-                        .clickable(
-                            interactionSource = tabInteraction,
-                            indication = null,
-                            onClick = { onNavigate(item.route) }
-                        )
-                        .padding(vertical = 8.dp)
-                        .testTag("nav_tab_${item.route}"),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
+                        .padding(top = 10.dp)
+                        .offset(x = indicatorOffsetX)
+                        .size(width = pillWidth, height = 32.dp)
+                        .graphicsLayer {
+                            scaleX = indicatorScale.value
+                            scaleY = indicatorScale.value
+                        }
+                        .clip(CircleShape)
+                        .background(indicatorColor)
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Top
                 ) {
-                    Icon(
-                        imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
-                        contentDescription = item.label,
-                        tint = tint,
-                        modifier = Modifier
-                            .size(23.dp)
-                            .graphicsLayer {
-                                scaleX = iconScale
-                                scaleY = iconScale
+                    bottomNavItems.forEach { item ->
+                        val isSelected = currentRoute == item.route
+                        val tabInteraction = remember { MutableInteractionSource() }
+                        val iconTint by animateColorAsState(
+                            targetValue = if (isSelected) colors.primary else colors.muted,
+                            animationSpec = tween(
+                                durationMillis = if (reducedMotion) 0 else 240,
+                                easing = PocketMotion.EaseOut
+                            ),
+                            label = "nav_icon_tint_${item.route}"
+                        )
+                        val labelColor by animateColorAsState(
+                            targetValue = if (isSelected) colors.primary else colors.muted,
+                            animationSpec = tween(
+                                durationMillis = if (reducedMotion) 0 else 240,
+                                easing = PocketMotion.EaseOut
+                            ),
+                            label = "nav_label_color_${item.route}"
+                        )
+                        val iconScale by animateFloatAsState(
+                            targetValue = if (isSelected) 1f else 0.94f,
+                            animationSpec = tween(
+                                durationMillis = if (reducedMotion) 0 else 250,
+                                easing = PocketMotion.EaseOut
+                            ),
+                            label = "nav_icon_scale_${item.route}"
+                        )
+
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .pocketPressScale(tabInteraction, pressedScale = 0.96f)
+                                .clickable(
+                                    interactionSource = tabInteraction,
+                                    indication = null,
+                                    onClick = { onNavigate(item.route) }
+                                )
+                                .semantics {
+                                    role = Role.Tab
+                                    selected = isSelected
+                                }
+                                .padding(top = 10.dp, bottom = 8.dp)
+                                .testTag("nav_tab_${item.route}"),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Top
+                        ) {
+                            Box(
+                                modifier = Modifier.height(32.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Crossfade(
+                                    targetState = isSelected,
+                                    animationSpec = tween(
+                                        durationMillis = if (reducedMotion) 0 else 240,
+                                        easing = PocketMotion.EaseOut
+                                    ),
+                                    label = "nav_icon_crossfade_${item.route}"
+                                ) { active ->
+                                    Icon(
+                                        painter = painterResource(
+                                            id = if (active) item.selectedIconRes else item.unselectedIconRes
+                                        ),
+                                        contentDescription = item.label,
+                                        tint = iconTint,
+                                        modifier = Modifier
+                                            .size(24.dp)
+                                            .graphicsLayer {
+                                                scaleX = iconScale
+                                                scaleY = iconScale
+                                            }
+                                    )
+                                }
                             }
-                    )
-                    Spacer(modifier = Modifier.height(3.dp))
-                    Text(
-                        text = item.label,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = FontWeight.Medium,
-                            letterSpacing = 0.sp
-                        ),
-                        color = if (selected) colors.primary else colors.muted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                text = item.label,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 12.sp,
+                                    lineHeight = 14.sp,
+                                    fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
+                                    letterSpacing = (-0.15).sp
+                                ),
+                                color = labelColor,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
-            }
             }
         }
     }
